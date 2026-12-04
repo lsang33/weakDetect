@@ -48,11 +48,11 @@ export const mistakeRepository = {
   },
 
   async getActive(): Promise<MistakeRecord[]> {
-    return db.mistakes.where('mastered').equals(0 as never).toArray()
+    return db.mistakes.filter(m => !m.mastered).toArray()
   },
 
   async getMastered(): Promise<MistakeRecord[]> {
-    return db.mistakes.where('mastered').equals(1 as never).toArray()
+    return db.mistakes.filter(m => Boolean(m.mastered)).toArray()
   },
 
   // === 新增：AI 分析相关 ===
@@ -117,7 +117,7 @@ export const mistakeRepository = {
   },
 
   async getActiveGroupedByKnowledgePoint(): Promise<Map<string, MistakeRecord[]>> {
-    const all = await db.mistakes.where('mastered').equals(0 as never).toArray()
+    const all = await db.mistakes.filter(m => !m.mastered).toArray()
     const map = new Map<string, MistakeRecord[]>()
     for (const m of all) {
       const existing = map.get(m.knowledgePoint) ?? []
@@ -149,7 +149,7 @@ export const mistakeRepository = {
   async recordPracticeResult(id: string, correct: boolean): Promise<void> {
     const record = await db.mistakes.get(id)
     if (record) {
-      const update: any = {
+      const update: Partial<MistakeRecord> = {
         reviewedAt: new Date(),
         reviewCount: (record.reviewCount || 0) + 1,
         updatedAt: new Date(),

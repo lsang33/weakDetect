@@ -7,14 +7,31 @@ export default {
   theme: {
     extend: {
       colors: {
-        verbal: '#3B82F6',
-        quantitative: '#EF4444',
-        judgment: '#8B5CF6',
-        dataAnalysis: '#F59E0B',
-        commonKnowledge: '#10B981',
+        paper: {
+          DEFAULT: '#F7F5F0',
+          deep: '#EFECE4',
+          card: '#FDFCF9',
+        },
+        ink: {
+          DEFAULT: '#181A1B',
+          muted: '#6B6E70',
+          faint: '#9B9890',
+        },
+        rule: '#E4DFD5',
+        indigoSeal: '#1B3B6F',
+        vermilion: '#C93B2B',
+        pine: '#1F6E52',
+        ochre: '#B4690E',
+        verbal: '#1B3B6F',
+        quantitative: '#C93B2B',
+        judgment: '#5B3E96',
+        dataAnalysis: '#A15C07',
+        commonKnowledge: '#1F6E52',
+        political: '#8E2949',
       },
       fontFamily: {
         sans: ['"PingFang SC"', '"Hiragino Sans GB"', '"Microsoft YaHei"', 'system-ui', 'sans-serif'],
+        serif: ['"Songti SC"', '"Noto Serif SC"', '"STSong"', '"SimSun"', 'Georgia', 'serif'],
       },
       borderRadius: {
         lg: 'var(--radius)',
@@ -23,7 +40,7 @@ export default {
       },
       keyframes: {
         'slide-up': {
-          '0%': { transform: 'translateY(100%)', opacity: '0' },
+          '0%': { transform: 'translateY(12px)', opacity: '0' },
           '100%': { transform: 'translateY(0)', opacity: '1' },
         },
         'fade-in': {
@@ -32,8 +49,8 @@ export default {
         },
       },
       animation: {
-        'slide-up': 'slide-up 0.3s ease-out',
-        'fade-in': 'fade-in 0.2s ease-out',
+        'slide-up': 'slide-up 0.24s cubic-bezier(0.16, 1, 0.3, 1)',
+        'fade-in': 'fade-in 0.18s ease-out',
       },
     },
   },

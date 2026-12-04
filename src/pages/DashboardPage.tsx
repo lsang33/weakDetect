@@ -1,61 +1,12 @@
 import { useEffect, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { TrendingUp, BookOpen, Target, Award } from 'lucide-react'
+import { ArrowUpRight, Plus, BookOpen } from 'lucide-react'
 import { useMistakes, useActiveMistakes } from '../hooks/useMistakes'
 import { useAnalytics } from '../hooks/useAnalytics'
-import { MODULE_LABELS, MODULE_COLORS, ERROR_TYPE_SHORT_LABELS } from '../lib/constants'
+import { ALL_MODULES, MODULE_LABELS, MODULE_SHORT_LABELS, MODULE_COLORS, ERROR_TYPE_SHORT_LABELS } from '../lib/constants'
 import { formatRelative } from '../lib/dateUtils'
-import { db } from '../db/database'
+import { buildFullBackup } from '../services/backupService'
 import type { ExamModule } from '../models/exam'
-import type { MistakeRecord } from '../models/mistake'
-
-function StatCard({ icon: Icon, label, value, color }: {
-  icon: typeof TrendingUp
-  label: string
-  value: string | number
-  color: string
-}) {
-  return (
-    <div className="bg-white rounded-xl p-4 shadow-sm border border-slate-100">
-      <div className="flex items-center gap-3">
-        <div className="w-10 h-10 rounded-lg flex items-center justify-center" style={{ backgroundColor: `${color}15` }}>
-          <Icon size={20} style={{ color }} />
-        </div>
-        <div>
-          <p className="text-xs text-slate-500">{label}</p>
-          <p className="text-xl font-bold text-slate-900">{value}</p>
-        </div>
-      </div>
-    </div>
-  )
-}
-
-function RecentMistakeCard({ mistake }: { mistake: MistakeRecord }) {
-  return (
-    <div className="bg-white rounded-lg p-3 shadow-sm border border-slate-100">
-      <div className="flex items-start justify-between">
-        <div className="flex-1 min-w-0">
-          <div className="flex items-center gap-2 mb-1">
-            <span
-              className="text-xs font-medium px-2 py-0.5 rounded-full text-white"
-              style={{ backgroundColor: MODULE_COLORS[mistake.module] }}
-            >
-              {MODULE_LABELS[mistake.module]}
-            </span>
-            <span className="text-xs text-slate-400">
-              {ERROR_TYPE_SHORT_LABELS[mistake.errorType]}
-            </span>
-          </div>
-          <p className="text-sm font-medium text-slate-800 truncate">{mistake.knowledgePoint}</p>
-          {mistake.source && <p className="text-xs text-slate-400 mt-0.5">来源：{mistake.source}</p>}
-        </div>
-        <span className="text-xs text-slate-400 shrink-0 ml-2">
-          {formatRelative(mistake.createdAt)}
-        </span>
-      </div>
-    </div>
-  )
-}
 
 export function DashboardPage() {
   const navigate = useNavigate()
@@ -70,21 +21,17 @@ export function DashboardPage() {
     const lastBackup = localStorage.getItem('lastAutoBackup')
     const today = new Date().toISOString().slice(0, 10)
     if (lastBackup !== today && mistakes.length >= 3) {
-      // 延迟 1 秒执行，不阻塞渲染
       const timer = setTimeout(async () => {
         try {
-          const data = await db.mistakes.toArray()
-          const plans = await db.reviewPlans.toArray()
-          const json = JSON.stringify({ mistakes: data, reviewPlans: plans }, null, 2)
-          const blob = new Blob([json], { type: 'application/json' })
-          const url = URL.createObjectURL(blob)
+          const backup = await buildFullBackup('上岸_自动备份')
+          const url = URL.createObjectURL(backup.blob)
           const a = document.createElement('a')
           a.href = url
-          a.download = `上岸_自动备份_${today}.json`
+          a.download = backup.fileName
           a.click()
           URL.revokeObjectURL(url)
           localStorage.setItem('lastAutoBackup', today)
-          setAutoMsg(`已自动备份 ${data.length} 道错题到下载目录`)
+          setAutoMsg(`已自动备份（${backup.summary}）到下载目录`)
           setTimeout(() => setAutoMsg(''), 4000)
         } catch { /* 静默失败，不影响使用 */ }
       }, 1000)
@@ -95,94 +42,197 @@ export function DashboardPage() {
   const totalMistakes = mistakes.length
   const masteredCount = mistakes.filter(m => m.mastered).length
   const masteredRate = totalMistakes > 0 ? Math.round((masteredCount / totalMistakes) * 100) : 0
+  const weakPointCount = analytics?.topWeakPoints.length ?? 0
 
-  // 模块分布
-  const moduleDistribution: Partial<Record<ExamModule, number>> = {}
+  // 各模块待攻克分布
+  const moduleCounts: Record<ExamModule, number> = {
+    verbal: 0,
+    quantitative: 0,
+    judgment: 0,
+    data_analysis: 0,
+    common_knowledge: 0,
+    political: 0,
+  }
   for (const m of activeMistakes) {
-    moduleDistribution[m.module] = (moduleDistribution[m.module] || 0) + 1
+    moduleCounts[m.module] = (moduleCounts[m.module] || 0) + 1
+  }
+  const maxModuleCount = Math.max(...Object.values(moduleCounts), 1)
+  const sortedModules = [...ALL_MODULES].sort((a, b) => moduleCounts[b] - moduleCounts[a])
+
+  const recentMistakes = mistakes.slice(0, 10)
+
+  if (totalMistakes === 0) {
+    return (
+      <div className="py-16 px-2 text-center animate-fade-in">
+        <div className="w-16 h-16 mx-auto mb-5 rounded-xl border border-rule bg-paper-card flex items-center justify-center">
+          <BookOpen size={28} strokeWidth={1.6} className="text-ink-muted" />
+        </div>
+        <h2 className="font-serif-cn text-xl font-bold text-ink tracking-[0.04em] mb-1.5">
+          错题集尚为空白
+        </h2>
+        <p className="text-xs text-ink-muted mb-7 leading-relaxed">
+          拍下或录入第一道错题，AI 会帮你拆解错因与薄弱规律
+        </p>
+        <button
+          onClick={() => navigate('/log')}
+          className="inline-flex items-center gap-2 px-6 py-3 bg-ink text-paper rounded-lg text-sm font-semibold tracking-[0.04em] active:scale-[0.98] transition-transform"
+        >
+          <Plus size={16} strokeWidth={2.2} /> 录入第一道错题
+        </button>
+      </div>
+    )
   }
 
-  const recentMistakes = mistakes  // 显示全部，不做限制
-
   return (
-    <div className="space-y-4 animate-fade-in">
-      {/* 统计卡片 */}
-      <div className="grid grid-cols-2 gap-3">
-        <StatCard icon={BookOpen} label="总错题数" value={totalMistakes} color="#6366F1" />
-        <StatCard icon={Award} label="已掌握率" value={`${masteredRate}%`} color="#10B981" />
-        <StatCard icon={Target} label="待攻克" value={activeMistakes.length} color="#F59E0B" />
-        <StatCard icon={TrendingUp} label="薄弱知识点" value={analytics?.topWeakPoints.length ?? 0} color="#EF4444" />
-      </div>
+    <div className="animate-fade-in pb-4">
+      {/* 封面大字核心区 */}
+      <section className="pt-1 pb-6 border-b border-rule">
+        <div className="flex items-end justify-between gap-4">
+          <div>
+            <p className="text-[11px] text-ink-muted tracking-[0.08em]">已攻克比例</p>
+            <div className="font-serif-cn tabular text-[56px] font-bold leading-none tracking-[-0.03em] text-ink mt-1.5">
+              {masteredRate}
+              <span className="text-xl font-normal text-ink-muted ml-0.5">%</span>
+            </div>
+          </div>
+          <div className="text-right pb-1.5">
+            <p className="tabular text-sm font-semibold text-vermilion">
+              {activeMistakes.length} 题待攻克
+            </p>
+            <p className="tabular text-xs text-ink-muted mt-1">
+              共收录 {totalMistakes} 题 · {weakPointCount} 处薄弱
+            </p>
+          </div>
+        </div>
 
-      {/* 模块分布 */}
-      {activeMistakes.length > 0 && (
-        <div className="bg-white rounded-xl p-4 shadow-sm border border-slate-100">
-          <h2 className="text-sm font-semibold text-slate-800 mb-3">各模块待攻克错题</h2>
-          <div className="space-y-2">
-            {Object.entries(moduleDistribution).map(([module, count]) => (
-              <div key={module} className="flex items-center gap-3">
-                <span className="text-xs font-medium w-16 text-slate-600">
-                  {MODULE_LABELS[module as ExamModule]}
-                </span>
-                <div className="flex-1 h-2 bg-slate-100 rounded-full overflow-hidden">
-                  <div
-                    className="h-full rounded-full transition-all duration-500"
-                    style={{
-                      width: `${Math.min((count / Math.max(...Object.values(moduleDistribution) as number[])) * 100, 100)}%`,
-                      backgroundColor: MODULE_COLORS[module as ExamModule],
-                    }}
+        {/* 极细墨线进度条 + 朱砂节点 */}
+        <div className="relative h-[2px] bg-rule my-5">
+          <div
+            className="h-full bg-indigoSeal transition-all duration-500"
+            style={{ width: `${masteredRate}%` }}
+          />
+          <span
+            className="absolute top-1/2 -translate-y-1/2 -translate-x-1/2 w-2.5 h-2.5 rounded-full bg-vermilion border-2 border-paper transition-all duration-500"
+            style={{ left: `${masteredRate}%` }}
+          />
+        </div>
+
+        {/* 主行动按钮 */}
+        <div className="flex gap-2.5">
+          <button
+            onClick={() => navigate('/review')}
+            className="flex-1 bg-ink text-paper px-4 py-3 rounded-lg text-[13px] font-semibold tracking-[0.04em] flex items-center justify-between active:scale-[0.98] transition-transform"
+          >
+            <span>开启今日刷题</span>
+            <ArrowUpRight size={16} strokeWidth={2} />
+          </button>
+          <button
+            onClick={() => navigate('/log')}
+            className="px-4 py-3 rounded-lg border-[1.2px] border-ink text-ink text-[13px] font-semibold flex items-center gap-1.5 hover:bg-paper-deep active:scale-[0.98] transition-all"
+          >
+            <Plus size={15} strokeWidth={2.2} /> 录题
+          </button>
+        </div>
+      </section>
+
+      {/* 各科遗漏（印刷目录式双列） */}
+      <section className="py-5 border-b border-rule">
+        <div className="flex items-baseline justify-between mb-3">
+          <h2 className="font-serif-cn text-[14px] font-bold tracking-[0.06em] text-ink">
+            各科遗漏
+          </h2>
+          <span className="text-[11px] text-ink-faint">按待攻克计</span>
+        </div>
+        <div className="grid grid-cols-2 gap-x-6 gap-y-2.5">
+          {sortedModules.map(mod => {
+            const count = moduleCounts[mod]
+            const isHot = count > 0 && count === maxModuleCount && activeMistakes.length > 0
+            return (
+              <button
+                key={mod}
+                onClick={() => navigate('/mistakes')}
+                className="flex items-center justify-between py-1.5 border-b border-dashed border-rule text-left group"
+              >
+                <span className="flex items-center gap-2 text-[13px] transition-colors group-hover:text-ink" style={{ color: count > 0 ? '#181A1B' : '#9B9890' }}>
+                  <span
+                    className="w-1.5 h-1.5 rounded-[1.5px] shrink-0"
+                    style={{ backgroundColor: MODULE_COLORS[mod], opacity: count > 0 ? 1 : 0.35 }}
                   />
+                  {MODULE_SHORT_LABELS[mod]}
+                </span>
+                <span className={`font-serif-cn tabular text-[15px] font-bold ${isHot ? 'text-vermilion' : count > 0 ? 'text-ink' : 'text-ink-faint'}`}>
+                  {count}
+                </span>
+              </button>
+            )
+          })}
+        </div>
+      </section>
+
+      {/* 近期摘录（细线装订清单流） */}
+      {recentMistakes.length > 0 && (
+        <section className="pt-5">
+          <div className="flex items-baseline justify-between mb-2">
+            <h2 className="font-serif-cn text-[14px] font-bold tracking-[0.06em] text-ink">
+              近期摘录
+            </h2>
+            <button
+              onClick={() => navigate('/mistakes')}
+              className="text-xs text-indigoSeal font-medium hover:underline"
+            >
+              全部 {totalMistakes} 题
+            </button>
+          </div>
+          <div className="divide-y divide-rule">
+            {recentMistakes.map(m => (
+              <div
+                key={m.id}
+                onClick={() => navigate(`/mistakes/${m.id}`)}
+                className="py-3 flex items-start gap-3 cursor-pointer active:bg-paper-deep/60 transition-colors -mx-2 px-2 rounded-md"
+              >
+                <span
+                  className="w-[2.5px] h-8 rounded-full mt-0.5 shrink-0"
+                  style={{ backgroundColor: MODULE_COLORS[m.module] }}
+                />
+                <div className="flex-1 min-w-0">
+                  <div className="flex items-center justify-between gap-2">
+                    <p className="text-[13.5px] font-semibold text-ink truncate">
+                      {m.knowledgePoint || m.subCategory || '未标注考点'}
+                    </p>
+                    <span className="text-[11px] text-ink-faint shrink-0 tabular">
+                      {formatRelative(m.createdAt)}
+                    </span>
+                  </div>
+                  <p className="text-[11.5px] text-ink-muted mt-0.5 truncate">
+                    <span className="font-medium" style={{ color: MODULE_COLORS[m.module] }}>
+                      {MODULE_LABELS[m.module]}
+                    </span>
+                    <span className="mx-1.5 text-rule">|</span>
+                    <span>{ERROR_TYPE_SHORT_LABELS[m.errorType]}</span>
+                    {m.mastered && (
+                      <>
+                        <span className="mx-1.5 text-rule">|</span>
+                        <span className="text-pine font-medium">已掌握</span>
+                      </>
+                    )}
+                    {m.source && (
+                      <>
+                        <span className="mx-1.5 text-rule">|</span>
+                        <span>{m.source}</span>
+                      </>
+                    )}
+                  </p>
                 </div>
-                <span className="text-xs font-medium text-slate-500 w-6 text-right">{count}</span>
               </div>
             ))}
           </div>
-        </div>
+        </section>
       )}
 
       {/* 自动备份提示 */}
       {autoMsg && (
-        <div className="fixed left-1/2 -translate-x-1/2 bottom-24 z-50 bg-slate-900 text-white px-5 py-2.5 rounded-xl text-sm font-medium shadow-lg animate-fade-in">
+        <div className="fixed left-1/2 -translate-x-1/2 bottom-20 z-50 bg-ink text-paper px-5 py-2.5 rounded-lg text-xs font-medium shadow-lg animate-fade-in whitespace-nowrap">
           {autoMsg}
-        </div>
-      )}
-
-      {/* 最近错题 */}
-      {recentMistakes.length > 0 && (
-        <div>
-          <div className="flex items-center justify-between mb-2">
-            <h2 className="text-sm font-semibold text-slate-800">最近错题</h2>
-            <button
-              onClick={() => navigate('/mistakes')}
-              className="text-xs text-blue-500 font-medium"
-            >
-              查看全部
-            </button>
-          </div>
-          <div className="space-y-2">
-            {recentMistakes.map(m => (
-              <div key={m.id} onClick={() => navigate(`/mistakes/${m.id}`)} className="cursor-pointer">
-                <RecentMistakeCard mistake={m} />
-              </div>
-            ))}
-          </div>
-        </div>
-      )}
-
-      {/* 空状态 */}
-      {totalMistakes === 0 && (
-        <div className="text-center py-16">
-          <div className="w-20 h-20 mx-auto mb-4 rounded-full bg-blue-50 flex items-center justify-center">
-            <BookOpen size={36} className="text-blue-400" />
-          </div>
-          <h2 className="text-lg font-semibold text-slate-700 mb-1">还没有错题记录</h2>
-          <p className="text-sm text-slate-400 mb-6">点击右下角 + 按钮开始记录吧</p>
-          <button
-            onClick={() => navigate('/log')}
-            className="inline-flex items-center gap-2 px-5 py-2.5 bg-blue-500 text-white rounded-xl text-sm font-medium"
-          >
-            记录第一道错题
-          </button>
         </div>
       )}
     </div>

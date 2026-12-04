@@ -19,18 +19,20 @@ export function ModuleBarChart({ moduleStats }: ModuleBarChartProps) {
 
   return (
     <div className="w-full">
-      <ResponsiveContainer width="100%" height={220}>
+      <ResponsiveContainer width="100%" height={210}>
         <BarChart data={data} barCategoryGap="30%">
-          <CartesianGrid strokeDasharray="3 3" stroke="#f1f5f9" />
-          <XAxis dataKey="name" tick={{ fontSize: 12, fill: '#64748b' }} axisLine={false} tickLine={false} />
-          <YAxis tick={{ fontSize: 11, fill: '#94a3b8' }} axisLine={false} tickLine={false} />
+          <CartesianGrid strokeDasharray="3 3" stroke="#E4DFD5" vertical={false} />
+          <XAxis dataKey="name" tick={{ fontSize: 12, fill: '#6B6E70' }} axisLine={false} tickLine={false} />
+          <YAxis tick={{ fontSize: 11, fill: '#9B9890' }} axisLine={false} tickLine={false} width={28} />
           <Tooltip
+            cursor={{ fill: 'rgba(24,26,27,0.04)' }}
+            contentStyle={{ backgroundColor: '#FDFCF9', borderColor: '#E4DFD5', borderRadius: 8, fontSize: 12 }}
             formatter={(value, name) => [
               `${value} 题`,
-              name === 'mistakes' ? '错题数' : '已掌握',
+              name === 'mistakes' ? '待攻克' : '已掌握',
             ]}
           />
-          <Bar dataKey="mistakes" radius={[4, 4, 0, 0]}>
+          <Bar dataKey="mistakes" radius={[3, 3, 0, 0]}>
             {data.map((entry, index) => (
               <Cell key={`cell-${index}`} fill={entry.fill} />
             ))}

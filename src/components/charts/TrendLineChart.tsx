@@ -17,31 +17,33 @@ export function TrendLineChart({ data }: TrendLineChartProps) {
   }, [data])
 
   if (chartData.length === 0) {
-    return <div className="text-center text-slate-400 py-8 text-sm">暂无趋势数据</div>
+    return <div className="text-center text-ink-faint py-8 text-xs">暂无趋势数据</div>
   }
 
   return (
     <div className="w-full">
-      <ResponsiveContainer width="100%" height={200}>
+      <ResponsiveContainer width="100%" height={195}>
         <LineChart data={chartData}>
-          <CartesianGrid strokeDasharray="3 3" stroke="#f1f5f9" />
-          <XAxis dataKey="week" tick={{ fontSize: 11, fill: '#94a3b8' }} axisLine={false} tickLine={false} />
-          <YAxis tick={{ fontSize: 11, fill: '#94a3b8' }} axisLine={false} tickLine={false} />
-          <Tooltip />
+          <CartesianGrid strokeDasharray="3 3" stroke="#E4DFD5" vertical={false} />
+          <XAxis dataKey="week" tick={{ fontSize: 11, fill: '#9B9890' }} axisLine={false} tickLine={false} />
+          <YAxis tick={{ fontSize: 11, fill: '#9B9890' }} axisLine={false} tickLine={false} width={28} />
+          <Tooltip
+            contentStyle={{ backgroundColor: '#FDFCF9', borderColor: '#E4DFD5', borderRadius: 8, fontSize: 12 }}
+          />
           <Line
             type="monotone"
             dataKey="logged"
-            stroke="#EF4444"
+            stroke="#C93B2B"
             strokeWidth={2}
-            dot={{ r: 3, fill: '#EF4444' }}
+            dot={{ r: 3, fill: '#C93B2B' }}
             name="新增错题"
           />
           <Line
             type="monotone"
             dataKey="reviewed"
-            stroke="#10B981"
+            stroke="#1F6E52"
             strokeWidth={2}
-            dot={{ r: 3, fill: '#10B981' }}
+            dot={{ r: 3, fill: '#1F6E52' }}
             name="已复习"
           />
         </LineChart>

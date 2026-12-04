@@ -1,6 +1,6 @@
 import type { MistakeRecord } from '../models/mistake'
 import type { AnalyticsSummary, ModuleStats, WeakPoint, StatsConfig } from '../models/analytics'
-import type { ExamModule, ErrorType } from '../models/exam'
+import { QuestionType, type ExamModule, type ErrorType } from '../models/exam'
 import { ALL_MODULES, ALL_ERROR_TYPES } from '../lib/constants'
 import { isWithinLastNDays, daysSince } from '../lib/dateUtils'
 import { countByModule, countByErrorType, generateWeeklyTrend } from './statsCalculator'
@@ -34,7 +34,6 @@ function calculateWeaknessScore(records: MistakeRecord[]): number {
 
 /** 判断薄弱点趋势 */
 function getTrend(records: MistakeRecord[]): 'improving' | 'stable' | 'worsening' {
-  const now = new Date()
   const recent14 = records.filter(r => isWithinLastNDays(new Date(r.createdAt), 14)).length
   const older14to28 = records.filter(r => {
     const d = new Date(r.createdAt)
@@ -91,7 +90,6 @@ function buildModuleStats(
     errorTypeBreakdown[et] = moduleMistakes.filter(m => m.errorType === et).length
   }
 
-  const totalAnswered = moduleMistakes.length
   const masteredCount = moduleMistakes.filter(m => m.mastered).length
 
   return {
@@ -110,9 +108,10 @@ export function computeSummary(mistakes: MistakeRecord[], config?: StatsConfig):
   const totalMistakes = mistakes.length
   const masteredMistakes = totalMistakes - activeMistakes.length
 
-  // 按知识点分组
+  // 按知识点分组（排除“存疑”题，存疑题不计入薄弱点统计）
   const kpMap = new Map<string, MistakeRecord[]>()
   for (const m of activeMistakes) {
+    if (m.questionType === QuestionType.DOUBTFUL) continue
     const existing = kpMap.get(m.knowledgePoint) || []
     existing.push(m)
     kpMap.set(m.knowledgePoint, existing)

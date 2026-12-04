@@ -19,14 +19,25 @@ type ReviewCache = {
   reviewFilter: 'all' | 'wrong'
   timestamp: number
 }
+type PracticeWindow = Window & { __practiceReviewCache?: ReviewCache }
+
 function getReviewCache(): ReviewCache | null {
-  return (window as any).__practiceReviewCache || null
+  return (window as PracticeWindow).__practiceReviewCache || null
+}
+function readValidReviewCache(): ReviewCache | null {
+  const c = getReviewCache()
+  if (!c) return null
+  if (Date.now() - c.timestamp > 30 * 60 * 1000) {
+    clearReviewCache()
+    return null
+  }
+  return c
 }
 function setReviewCache(c: ReviewCache) {
-  (window as any).__practiceReviewCache = c
+  ;(window as PracticeWindow).__practiceReviewCache = c
 }
 function clearReviewCache() {
-  delete (window as any).__practiceReviewCache
+  delete (window as PracticeWindow).__practiceReviewCache
 }
 
 const ALL_MODULES = Object.values(ExamModule) as ExamModule[]
@@ -103,9 +114,13 @@ export function PracticePage() {
   // === 练习记录 ===
   const records = useLiveQuery(() => practiceRecordRepository.getAll(), []) ?? []
   const [savedRecordId, setSavedRecordId] = useState<string | null>(null)
+  const savingRecordRef = useRef(false)
+
+  // 初始化时检测回顾页缓存，避免在 useEffect 内同步 setState
+  const [initialCache] = useState<ReviewCache | null>(() => readValidReviewCache())
 
   // === 阶段状态 ===
-  const [phase, setPhase] = useState<Phase>('select')
+  const [phase, setPhase] = useState<Phase>(() => (initialCache ? 'review' : 'select'))
   const [mode, setMode] = useState<'practice' | 'exam'>('practice')
 
   // === 筛选状态 ===
@@ -118,11 +133,12 @@ export function PracticePage() {
   const [prioritizeUnpracticed, setPrioritizeUnpracticed] = useState(false)
 
   // === 练习状态 ===
-  const [questions, setQuestions] = useState<MistakeRecord[]>([])
+  const [questions, setQuestions] = useState<MistakeRecord[]>(() => initialCache?.questions ?? [])
   const [currentIdx, setCurrentIdx] = useState(0)
 
   // === 手写模式 ===
   const [handwriting, setHandwriting] = useState(false)
+  const [doodledIndices, setDoodledIndices] = useState<Set<number>>(() => new Set())
   const handwritingCache = useRef<Map<number, ImageData>>(new Map())
   const canvasRef = useRef<HTMLCanvasElement | null>(null)
   const canvasContainerRef = useRef<HTMLDivElement | null>(null)
@@ -137,7 +153,7 @@ export function PracticePage() {
     canvas.height = container.clientHeight
     const ctx = canvas.getContext('2d')
     if (!ctx) return
-    ctx.strokeStyle = '#ef4444'
+    ctx.strokeStyle = '#C93B2B'
     ctx.lineWidth = 2
     ctx.lineCap = 'round'
     ctx.lineJoin = 'round'
@@ -151,6 +167,12 @@ export function PracticePage() {
     const ctx = canvas.getContext('2d')
     if (!ctx) return
     handwritingCache.current.set(forIdx, ctx.getImageData(0, 0, canvas.width, canvas.height))
+    setDoodledIndices(prev => {
+      if (prev.has(forIdx)) return prev
+      const next = new Set(prev)
+      next.add(forIdx)
+      return next
+    })
   }
 
   function handlePointerDown(e: React.PointerEvent) {
@@ -186,7 +208,7 @@ export function PracticePage() {
       requestAnimationFrame(() => initCanvas(currentIdx))
     }
     prevIdxRef.current = currentIdx
-  }, [currentIdx])
+  }, [currentIdx, handwriting])
 
   function toggleHandwriting() {
     if (handwriting) {
@@ -200,6 +222,7 @@ export function PracticePage() {
 
   function clearPractice() {
     handwritingCache.current.clear()
+    setDoodledIndices(new Set())
     setHandwriting(false)
     setPhase('select')
     setQuestions([])
@@ -209,18 +232,18 @@ export function PracticePage() {
   const [selectedAnswer, setSelectedAnswer] = useState('')
   const [showFeedback, setShowFeedback] = useState(false)
   const [examAnswers, setExamAnswers] = useState<Record<number, string>>({})
-  const [results, setResults] = useState<{ userAnswer: string; correct: boolean; timeMs: number }[]>([])
+  const [results, setResults] = useState<{ userAnswer: string; correct: boolean; timeMs: number }[]>(() => initialCache?.results ?? [])
 
   // === 计时 ===
-  const questionStartRef = useRef(Date.now())
+  const questionStartRef = useRef(0)
   const timingsRef = useRef<Map<number, number>>(new Map())
 
   // === 确认对话框 ===
   const [confirmType, setConfirmType] = useState<'exit' | 'submit' | null>(null)
 
   // === 回顾阶段状态 ===
-  const [reviewFilter, setReviewFilter] = useState<'all' | 'wrong'>('all')
-  const [expandedSet, setExpandedSet] = useState<Set<number>>(new Set())
+  const [reviewFilter, setReviewFilter] = useState<'all' | 'wrong'>(() => initialCache?.reviewFilter ?? 'all')
+  const [expandedSet, setExpandedSet] = useState<Set<number>>(() => new Set(initialCache?.expandedSet ?? []))
 
   // === 本地收藏状态 ===
   // 用 useMemo 而非 useState+useEffect，避免 setStarredSet 触发 allMistakes
@@ -269,31 +292,25 @@ export function PracticePage() {
   // 进入结果页时自动保存练习记录
   useEffect(() => {
     if (phase !== 'result' || questions.length === 0 || results.length === 0) return
-    if (savedRecordId) return
+    if (savedRecordId || savingRecordRef.current) return
+    savingRecordRef.current = true
     const id = crypto.randomUUID()
     practiceRecordRepository.create({
       questionIds: questions.map(q => q.id),
       results,
       mode,
       createdAt: new Date(),
-    }).then(() => setSavedRecordId(id))
-  }, [phase, questions.length, results.length])
+    }).then(() => {
+      setSavedRecordId(id)
+    }).finally(() => {
+      savingRecordRef.current = false
+    })
+  }, [phase, questions, results, mode, savedRecordId])
 
-  // 从缓存恢复回顾页
-  const didRestore = useRef(false)
+  // 恢复回顾页后清理一次性缓存
   useEffect(() => {
-    if (didRestore.current) return
-    const c = getReviewCache()
-    if (!c) return
-    if (Date.now() - c.timestamp > 30 * 60 * 1000) { clearReviewCache(); return }
-    didRestore.current = true
-    setQuestions(c.questions)
-    setResults(c.results)
-    setExpandedSet(new Set(c.expandedSet || []))
-    if (c.reviewFilter) setReviewFilter(c.reviewFilter)
-    setPhase('review')
-    clearReviewCache()
-  }, [])
+    if (initialCache) clearReviewCache()
+  }, [initialCache])
 
   // === 处理函数 ===
 
@@ -452,41 +469,41 @@ export function PracticePage() {
 
   // === 确认对话框 ===
   const confirmDialog = confirmType ? (
-    <div className="fixed inset-0 z-50 bg-black/40 flex items-center justify-center animate-fade-in">
-      <div className="bg-white rounded-2xl p-6 mx-4 max-w-sm w-full shadow-xl">
+    <div className="fixed inset-0 z-50 bg-ink/40 backdrop-blur-[2px] flex items-center justify-center animate-fade-in">
+      <div className="bg-paper rounded-xl p-6 mx-4 max-w-sm w-full border border-rule shadow-2xl">
         {confirmType === 'exit' ? (
           <>
-            <p className="text-sm font-medium text-slate-800 mb-1">确定退出吗？</p>
-            <p className="text-xs text-slate-500 mb-4">
+            <p className="font-serif-cn text-base font-bold text-ink mb-1">确定退出吗？</p>
+            <p className="text-xs text-ink-muted mb-5 tabular">
               {mode === 'practice'
-                ? `已完成 ${results.length}/${questions.length} 题`
+                ? `已完成 ${results.length}/${questions.length} 题，已作答记录均已保存`
                 : `已答 ${Object.keys(examAnswers).length}/${questions.length} 题`}
             </p>
-            <div className="flex gap-2">
+            <div className="flex gap-2.5">
               <button onClick={() => setConfirmType(null)}
-                className="flex-1 py-2 rounded-xl bg-slate-100 text-slate-600 text-sm font-medium">继续{mode === 'practice' ? '练习' : '考试'}</button>
+                className="flex-1 py-2.5 rounded-lg border border-rule bg-paper-card text-ink text-xs font-medium">继续{mode === 'practice' ? '练习' : '考试'}</button>
               <button onClick={exitPractice}
-                className="flex-1 py-2 rounded-xl bg-red-500 text-white text-sm font-medium">退出</button>
+                className="flex-1 py-2.5 rounded-lg bg-vermilion text-paper text-xs font-semibold">退出</button>
             </div>
           </>
         ) : (
           <>
-            <p className="text-sm font-medium text-slate-800 mb-1">确定交卷吗？</p>
-            <p className="text-xs text-slate-500 mb-1">已答 {Object.keys(examAnswers).length + (selectedAnswer && !examAnswers[currentIdx] ? 1 : 0)}/{questions.length} 题</p>
+            <p className="font-serif-cn text-base font-bold text-ink mb-1">确定交卷吗？</p>
+            <p className="text-xs text-ink-muted mb-1 tabular">已答 {Object.keys(examAnswers).length + (selectedAnswer && !examAnswers[currentIdx] ? 1 : 0)}/{questions.length} 题</p>
             {(() => {
               const answered = Object.keys(examAnswers).length + (selectedAnswer && !examAnswers[currentIdx] ? 1 : 0)
               const unanswered = questions.length - answered
               return unanswered > 0 ? (
-                <p className="text-xs text-amber-500 mb-4">还有 {unanswered} 题未答，未答的视为错误</p>
+                <p className="text-xs text-vermilion mb-5">还有 {unanswered} 题未答，未答的视为错误</p>
               ) : (
-                <p className="text-xs text-slate-400 mb-4">全部已答</p>
+                <p className="text-xs text-pine mb-5">全部题目均已作答</p>
               )
             })()}
-            <div className="flex gap-2">
+            <div className="flex gap-2.5">
               <button onClick={() => setConfirmType(null)}
-                className="flex-1 py-2 rounded-xl bg-slate-100 text-slate-600 text-sm font-medium">继续检查</button>
+                className="flex-1 py-2.5 rounded-lg border border-rule bg-paper-card text-ink text-xs font-medium">继续检查</button>
               <button onClick={submitExam}
-                className="flex-1 py-2 rounded-xl bg-purple-500 text-white text-sm font-medium">确定交卷</button>
+                className="flex-1 py-2.5 rounded-lg bg-ink text-paper text-xs font-semibold">确定交卷</button>
             </div>
           </>
         )}
@@ -502,15 +519,15 @@ export function PracticePage() {
     const noStemCount = allMistakes.length - hasStem
 
     return (
-      <div className="space-y-4 animate-fade-in pb-4">
+      <div className="space-y-5 animate-fade-in pb-4">
         {/* 模块筛选 */}
-        <div>
-          <p className="text-xs font-medium text-slate-500 mb-2">模块</p>
+        <section className="pb-4 border-b border-rule">
+          <p className="font-serif-cn text-xs font-bold text-ink tracking-[0.06em] mb-2.5">选择科目</p>
           <div className="flex flex-wrap gap-1.5">
             <button
               onClick={() => setModuleFilter('')}
-              className={cn('px-2.5 py-1 rounded-lg text-xs font-medium',
-                !moduleFilter ? 'bg-purple-500 text-white' : 'bg-white text-slate-500 border border-slate-200')}
+              className={cn('px-3 py-1.5 rounded-md text-xs font-medium border transition-colors',
+                !moduleFilter ? 'bg-ink text-paper border-ink' : 'bg-paper-card text-ink-muted border-rule')}
             >全部</button>
             {ALL_MODULES.map(m => {
               const count = moduleCounts[m]
@@ -518,8 +535,8 @@ export function PracticePage() {
                 <button
                   key={m}
                   onClick={() => setModuleFilter(moduleFilter === m ? '' : m)}
-                  className={cn('px-2.5 py-1 rounded-lg text-xs font-medium border',
-                    moduleFilter === m ? 'text-white border-transparent' : 'bg-white text-slate-500 border-slate-200')}
+                  className={cn('px-3 py-1.5 rounded-md text-xs font-medium border tabular transition-colors',
+                    moduleFilter === m ? 'text-paper border-transparent' : 'bg-paper-card text-ink-muted border-rule')}
                   style={moduleFilter === m ? { backgroundColor: MODULE_COLORS[m] } : undefined}
                 >
                   {MODULE_LABELS[m]}{count ? ` ${count}` : ''}
@@ -527,154 +544,159 @@ export function PracticePage() {
               )
             })}
           </div>
-        </div>
+        </section>
 
-        {/* 题目类型 */}
-        <div>
-          <p className="text-xs font-medium text-slate-500 mb-2">题目类型</p>
-          <div className="flex gap-1.5">
-            {[
-              { v: '', label: '全部' },
-              { v: 'mistake', label: '错题' },
-              { v: 'doubtful', label: '存疑' },
-            ].map(opt => (
-              <button
-                key={opt.v}
-                onClick={() => setQuestionType(questionType === opt.v ? '' : opt.v)}
-                className={cn('px-3 py-1.5 rounded-lg text-xs font-medium border',
-                  questionType === opt.v ? 'bg-purple-500 text-white border-transparent' : 'bg-white text-slate-500 border-slate-200')}
-              >{opt.label}</button>
-            ))}
+        {/* 类型与时间 */}
+        <section className="grid grid-cols-1 gap-4 pb-4 border-b border-rule">
+          <div>
+            <p className="font-serif-cn text-xs font-bold text-ink tracking-[0.06em] mb-2">题目类型</p>
+            <div className="flex gap-1.5">
+              {[
+                { v: '', label: '全部' },
+                { v: 'mistake', label: '错题' },
+                { v: 'doubtful', label: '存疑' },
+              ].map(opt => (
+                <button
+                  key={opt.v}
+                  onClick={() => setQuestionType(questionType === opt.v ? '' : opt.v)}
+                  className={cn('px-3.5 py-1.5 rounded-md text-xs font-medium border transition-colors',
+                    questionType === opt.v ? 'bg-ink text-paper border-ink' : 'bg-paper-card text-ink-muted border-rule')}
+                >{opt.label}</button>
+              ))}
+            </div>
           </div>
-        </div>
 
-        {/* 时间范围 */}
-        <div>
-          <p className="text-xs font-medium text-slate-500 mb-2">时间范围</p>
-          <div className="flex gap-1.5">
-            {[
-              { v: '', label: '全部' },
-              { v: '7', label: '近7天' },
-              { v: '30', label: '近30天' },
-            ].map(opt => (
-              <button
-                key={opt.v}
-                onClick={() => setDateRange(dateRange === opt.v ? '' : opt.v)}
-                className={cn('px-3 py-1.5 rounded-lg text-xs font-medium border',
-                  dateRange === opt.v ? 'bg-purple-500 text-white border-transparent' : 'bg-white text-slate-500 border-slate-200')}
-              >{opt.label}</button>
-            ))}
+          <div>
+            <p className="font-serif-cn text-xs font-bold text-ink tracking-[0.06em] mb-2">时间范围</p>
+            <div className="flex gap-1.5">
+              {[
+                { v: '', label: '全部' },
+                { v: '7', label: '近7天' },
+                { v: '30', label: '近30天' },
+              ].map(opt => (
+                <button
+                  key={opt.v}
+                  onClick={() => setDateRange(dateRange === opt.v ? '' : opt.v)}
+                  className={cn('px-3.5 py-1.5 rounded-md text-xs font-medium border transition-colors',
+                    dateRange === opt.v ? 'bg-ink text-paper border-ink' : 'bg-paper-card text-ink-muted border-rule')}
+                >{opt.label}</button>
+              ))}
+            </div>
           </div>
-        </div>
+        </section>
 
-        {/* 模式 */}
-        <div>
-          <p className="text-xs font-medium text-slate-500 mb-2">模式</p>
-          <div className="flex gap-1.5">
-            {[
-              { v: 'practice' as const, label: '刷题模式', desc: '做完一题立刻看对错' },
-              { v: 'exam' as const, label: '考试模式', desc: '全部做完才出结果' },
-            ].map(opt => (
-              <button
-                key={opt.v}
-                onClick={() => setMode(opt.v)}
-                className={cn('flex-1 px-3 py-2.5 rounded-xl text-sm font-medium border',
-                  mode === opt.v ? 'bg-purple-500 text-white border-transparent' : 'bg-white text-slate-600 border-slate-200')}
-              >
-                <p>{opt.label}</p>
-                <p className={cn('text-xs mt-0.5', mode === opt.v ? 'text-purple-100' : 'text-slate-400')}>{opt.desc}</p>
-              </button>
-            ))}
+        {/* 练习模式与题量 */}
+        <section className="space-y-4 pb-4 border-b border-rule">
+          <div>
+            <p className="font-serif-cn text-xs font-bold text-ink tracking-[0.06em] mb-2">作答模式</p>
+            <div className="grid grid-cols-2 gap-2">
+              {[
+                { v: 'practice' as const, label: '刷题模式', desc: '逐题批改，即时看解析' },
+                { v: 'exam' as const, label: '考试模式', desc: '整卷作答，交卷统一评分' },
+              ].map(opt => (
+                <button
+                  key={opt.v}
+                  onClick={() => setMode(opt.v)}
+                  className={cn('px-3.5 py-2.5 rounded-lg text-left border transition-colors',
+                    mode === opt.v ? 'bg-ink text-paper border-ink' : 'bg-paper-card text-ink border-rule')}
+                >
+                  <p className="text-xs font-semibold">{opt.label}</p>
+                  <p className={cn('text-[11px] mt-0.5', mode === opt.v ? 'text-paper/70' : 'text-ink-faint')}>{opt.desc}</p>
+                </button>
+              ))}
+            </div>
           </div>
-        </div>
 
-        {/* 上限 */}
-        <div>
-          <p className="text-xs font-medium text-slate-500 mb-2">题目上限</p>
-          <div className="flex gap-1.5">
-            {[10, 20, 30].map(n => (
-              <button
-                key={n}
-                onClick={() => setMaxQuestions(n)}
-                className={cn('px-4 py-1.5 rounded-lg text-xs font-medium border',
-                  maxQuestions === n ? 'bg-purple-500 text-white border-transparent' : 'bg-white text-slate-500 border-slate-200')}
-              >{n} 道</button>
-            ))}
+          <div>
+            <p className="font-serif-cn text-xs font-bold text-ink tracking-[0.06em] mb-2">题目上限</p>
+            <div className="flex gap-2">
+              {[10, 20, 30].map(n => (
+                <button
+                  key={n}
+                  onClick={() => setMaxQuestions(n)}
+                  className={cn('px-4 py-1.5 rounded-md text-xs font-medium border tabular transition-colors',
+                    maxQuestions === n ? 'bg-ink text-paper border-ink' : 'bg-paper-card text-ink-muted border-rule')}
+                >{n} 道</button>
+              ))}
+            </div>
           </div>
-        </div>
+        </section>
 
-        {/* 选项开关 */}
-        <div className="space-y-1.5">
-          <label className="flex items-center justify-between bg-white rounded-xl px-4 py-1.5 border border-slate-200">
-            <span className="text-sm text-slate-700">包含已掌握的题</span>
+        {/* 选项开关（细线列表） */}
+        <section className="divide-y divide-rule border-b border-rule">
+          <label className="flex items-center justify-between py-2.5 cursor-pointer">
+            <span className="text-xs font-medium text-ink">包含已掌握的题</span>
             <button
+              type="button"
               onClick={() => setIncludeMastered(!includeMastered)}
-              className={cn('w-10 h-5 rounded-full transition-colors relative overflow-hidden shrink-0',
-                includeMastered ? 'bg-purple-500' : 'bg-slate-300')}
+              className={cn('w-9 h-5 rounded-full transition-colors relative shrink-0',
+                includeMastered ? 'bg-ink' : 'bg-rule')}
             >
-              <span className={cn('absolute top-0.5 w-4 h-4 rounded-full bg-white shadow-sm transition-all',
+              <span className={cn('absolute top-0.5 w-4 h-4 rounded-full bg-paper shadow-sm transition-all',
                 includeMastered ? 'left-[18px]' : 'left-0.5')} />
             </button>
           </label>
-          <label className="flex items-center justify-between bg-white rounded-xl px-4 py-1.5 border border-slate-200">
-            <span className="text-sm text-slate-700 flex items-center gap-1.5">
-              <Star size={14} className="text-amber-400" /> 仅收藏
+          <label className="flex items-center justify-between py-2.5 cursor-pointer">
+            <span className="text-xs font-medium text-ink flex items-center gap-1.5">
+              <Star size={13} className="text-ochre" /> 仅抽收藏题
             </span>
             <button
+              type="button"
               onClick={() => setStarredOnly(!starredOnly)}
-              className={cn('w-10 h-5 rounded-full transition-colors relative overflow-hidden shrink-0',
-                starredOnly ? 'bg-purple-500' : 'bg-slate-300')}
+              className={cn('w-9 h-5 rounded-full transition-colors relative shrink-0',
+                starredOnly ? 'bg-ink' : 'bg-rule')}
             >
-              <span className={cn('absolute top-0.5 w-4 h-4 rounded-full bg-white shadow-sm transition-all',
+              <span className={cn('absolute top-0.5 w-4 h-4 rounded-full bg-paper shadow-sm transition-all',
                 starredOnly ? 'left-[18px]' : 'left-0.5')} />
             </button>
           </label>
-          <label className="flex items-center justify-between bg-white rounded-xl px-4 py-1.5 border border-slate-200">
-            <span className="text-sm text-slate-700">优先未练习的题</span>
+          <label className="flex items-center justify-between py-2.5 cursor-pointer">
+            <span className="text-xs font-medium text-ink">优先未练习的题</span>
             <button
+              type="button"
               onClick={() => setPrioritizeUnpracticed(!prioritizeUnpracticed)}
-              className={cn('w-10 h-5 rounded-full transition-colors relative overflow-hidden shrink-0',
-                prioritizeUnpracticed ? 'bg-purple-500' : 'bg-slate-300')}
+              className={cn('w-9 h-5 rounded-full transition-colors relative shrink-0',
+                prioritizeUnpracticed ? 'bg-ink' : 'bg-rule')}
             >
-              <span className={cn('absolute top-0.5 w-4 h-4 rounded-full bg-white shadow-sm transition-all',
+              <span className={cn('absolute top-0.5 w-4 h-4 rounded-full bg-paper shadow-sm transition-all',
                 prioritizeUnpracticed ? 'left-[18px]' : 'left-0.5')} />
             </button>
           </label>
-        </div>
+        </section>
 
         {/* 统计 + 开始按钮 */}
-        <div className="bg-white rounded-xl p-4 border border-slate-200 space-y-3">
-          <p className="text-sm text-slate-600">
-            匹配 <span className="font-semibold text-purple-600">{filtered.length}</span> 道题
+        <div className="space-y-3 pt-1">
+          <div className="flex items-baseline justify-between">
+            <p className="text-xs text-ink-muted">
+              当前匹配 <span className="font-serif-cn tabular text-lg font-bold text-ink mx-1">{filtered.length}</span> 道题
+            </p>
             {noStemCount > 0 && (
-              <span className="text-xs text-slate-400 ml-2">（{noStemCount} 道缺题干或答案已排除）</span>
+              <span className="text-[11px] text-ink-faint">已排除 {noStemCount} 道缺原文/答案</span>
             )}
-          </p>
+          </div>
           <button
             onClick={startPractice}
             disabled={filtered.length === 0}
-            className="w-full py-2.5 rounded-xl text-white text-sm font-medium bg-purple-500 disabled:opacity-40 active:scale-[0.98] flex items-center justify-center gap-2"
+            className="w-full py-3 rounded-lg text-paper text-[13px] font-semibold tracking-[0.04em] bg-ink disabled:opacity-35 active:scale-[0.98] transition-all flex items-center justify-center gap-2"
           >
-            <Play size={16} />
-            {filtered.length === 0 ? '没有可练习的题目' : `随机抽取 ${Math.min(maxQuestions, filtered.length)} 道，开始练习`}
+            <Play size={14} fill="currentColor" />
+            {filtered.length === 0 ? '没有可练习的题目' : `随机抽取 ${Math.min(maxQuestions, filtered.length)} 道，开始作答`}
           </button>
         </div>
 
         {/* 练习记录 */}
         {records.length > 0 && (
-          <div className="space-y-2">
-            <p className="text-xs font-medium text-slate-500 flex items-center gap-1.5">
-              <History size={12} /> 练习记录 ({records.length})
+          <section className="pt-3 border-t border-rule space-y-2">
+            <p className="font-serif-cn text-xs font-bold text-ink tracking-[0.06em] flex items-center gap-1.5">
+              <History size={13} className="text-ink-muted" /> 历次练习 ({records.length})
             </p>
-            <div className="space-y-1.5">
+            <div className="divide-y divide-rule">
               {records.slice(0, 10).map((r) => {
                 const correctCount = r.results.filter(res => res.correct).length
                 const totalMs = r.results.reduce((s, res) => s + (res.timeMs || 0), 0)
+                const rate = Math.round(correctCount / r.results.length * 100)
                 return (
-                  <div
-                    key={r.id}
-                    className="w-full bg-white rounded-xl border border-slate-100 shadow-sm flex items-center active:bg-slate-50"
-                  >
+                  <div key={r.id} className="flex items-center -mx-2 px-2 hover:bg-paper-deep/50 rounded-md transition-colors">
                     <button
                       onClick={() => {
                         const qs = r.questionIds
@@ -690,22 +712,22 @@ export function PracticePage() {
                         r.results.forEach((res, i) => { if (!res.correct) s.add(i) })
                         setExpandedSet(s)
                       }}
-                      className="flex-1 px-4 py-2.5 text-left min-w-0"
+                      className="flex-1 py-2.5 text-left min-w-0"
                     >
-                      <div className="flex items-center justify-between">
+                      <div className="flex items-center justify-between gap-2">
                         <div className="flex items-center gap-2 min-w-0">
-                          <span className="text-xs text-slate-500">
+                          <span className="text-xs text-ink-muted tabular">
                             {new Date(r.createdAt).toLocaleDateString('zh-CN')} {new Date(r.createdAt).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' })}
                           </span>
-                          <span className={cn('text-[10px] px-1.5 py-0.5 rounded-full shrink-0',
-                            r.mode === 'exam' ? 'bg-blue-100 text-blue-600' : 'bg-purple-100 text-purple-600')}>
+                          <span className={cn('text-[10px] px-1.5 py-0.5 rounded border shrink-0',
+                            r.mode === 'exam' ? 'border-indigoSeal/30 text-indigoSeal bg-indigoSeal/5' : 'border-rule text-ink-muted bg-paper-card')}>
                             {r.mode === 'exam' ? '考试' : '刷题'}
                           </span>
                         </div>
-                        <div className="flex items-center gap-2 text-xs">
-                          <span className="font-medium text-slate-700">{correctCount}/{r.results.length}</span>
-                          <span className="text-slate-400">{Math.round(correctCount / r.results.length * 100)}%</span>
-                          {totalMs > 0 && <span className="text-slate-400">{formatTimeShort(totalMs)}</span>}
+                        <div className="flex items-center gap-2 text-xs tabular shrink-0">
+                          <span className="font-semibold text-ink">{correctCount}/{r.results.length}</span>
+                          <span className={rate >= 80 ? 'text-pine font-semibold' : rate < 60 ? 'text-vermilion font-semibold' : 'text-ink-muted'}>{rate}%</span>
+                          {totalMs > 0 && <span className="text-ink-faint">{formatTimeShort(totalMs)}</span>}
                         </div>
                       </div>
                     </button>
@@ -715,7 +737,8 @@ export function PracticePage() {
                         if (!window.confirm('确定删除这条练习记录？')) return
                         await practiceRecordRepository.delete(r.id)
                       }}
-                      className="px-3 py-2.5 text-slate-300 hover:text-red-500 shrink-0"
+                      aria-label="删除记录"
+                      className="pl-3 py-2.5 text-ink-faint hover:text-vermilion shrink-0"
                     >
                       <X size={14} />
                     </button>
@@ -723,7 +746,7 @@ export function PracticePage() {
                 )
               })}
             </div>
-          </div>
+          </section>
         )}
       </div>
     )
@@ -736,47 +759,62 @@ export function PracticePage() {
     const latest = getLatest(q.id)
     const practiceCount = latest?.reviewCount ?? q.reviewCount ?? 0
     const wrongCount = latest?.practiceWrongCount ?? q.practiceWrongCount ?? 0
-    const statsText = practiceCount > 0 ? `做错 ${wrongCount}/${practiceCount} 次` : ''
+    const statsText = practiceCount > 0 ? `历史做错 ${wrongCount}/${practiceCount} 次` : ''
     const isStarred = starredSet.has(q.id)
     const isMastered = latest?.mastered ?? q.mastered
 
     const answeredCount = Object.keys(examAnswers).length + (selectedAnswer && !examAnswers[currentIdx] ? 1 : 0)
     const unansweredCount = questions.length - answeredCount
     const onLastQuestion = isLast
+    const progressPct = Math.round(((currentIdx + 1) / questions.length) * 100)
 
     return (
       <div className="space-y-4 animate-fade-in pb-4">
         {confirmDialog}
 
-        {/* 顶部信息栏 */}
-        <div className="flex items-center justify-between text-xs text-slate-400">
-          <div className="flex items-center gap-2">
-            <span style={{ color: MODULE_COLORS[q.module] }}>{MODULE_LABELS[q.module]}</span>
-            {handwritingCache.current.has(currentIdx) && !handwriting && (
-              <span className="text-red-400 text-[10px]">有涂鸦</span>
-            )}
+        {/* 考卷页眉 */}
+        <div className="pb-2.5 border-b border-rule space-y-2">
+          <div className="flex items-center justify-between text-xs">
+            <div className="flex items-center gap-2">
+              <span className="font-semibold" style={{ color: MODULE_COLORS[q.module] }}>{MODULE_LABELS[q.module]}</span>
+              {doodledIndices.has(currentIdx) && !handwriting && (
+                <span className="text-vermilion text-[10px] border border-vermilion/40 px-1.5 py-0.5 rounded">有批注</span>
+              )}
+            </div>
+            <div className="flex items-center gap-2.5">
+              <button
+                onClick={toggleHandwriting}
+                className={cn(
+                  'inline-flex items-center gap-1 px-2 py-1 rounded text-[11px] font-medium border transition-colors',
+                  handwriting
+                    ? 'bg-vermilion text-paper border-vermilion'
+                    : 'bg-paper-card text-vermilion border-vermilion/40 hover:bg-vermilion/5'
+                )}
+              >
+                <Pen size={11} /> {handwriting ? '结束批注' : '批注'}
+              </button>
+              <span className="font-serif-cn tabular text-sm font-bold text-ink">
+                {String(currentIdx + 1).padStart(2, '0')} <span className="text-ink-faint font-normal">/ {String(questions.length).padStart(2, '0')}</span>
+              </span>
+            </div>
           </div>
-          <div className="flex items-center gap-3">
-            <button
-              onClick={toggleHandwriting}
-              className={cn('p-1 rounded', handwriting ? 'bg-red-100 text-red-500' : 'text-slate-400 hover:text-slate-600')}
-            >
-              <Pen size={16} />
-            </button>
-            <span>{currentIdx + 1} / {questions.length}</span>
+          <div className="h-[2px] bg-rule overflow-hidden">
+            <div className="h-full bg-indigoSeal transition-all duration-300" style={{ width: `${progressPct}%` }} />
           </div>
         </div>
 
-        {/* 题目卡片 */}
+        {/* 试卷题干与印刷横格选项 */}
         <div
           ref={canvasContainerRef}
-          className={cn('bg-white rounded-xl border border-slate-100 shadow-sm relative', handwriting ? 'overflow-hidden' : '')}
+          className={cn('relative rounded-lg', handwriting ? 'overflow-hidden bg-paper-card/70 p-3 border border-vermilion/30' : '')}
         >
-          <div className={cn('p-4', handwriting && 'pointer-events-none select-none')}>
-            <p className="text-sm text-slate-800 leading-relaxed whitespace-pre-wrap mb-4">{q.questionStem}</p>
+          <div className={cn(handwriting && 'pointer-events-none select-none')}>
+            <p className="font-serif-cn text-[15.5px] text-ink leading-[1.85] whitespace-pre-wrap mb-5 tracking-[0.01em]">
+              {q.questionStem}
+            </p>
 
-            {/* 选项按钮 */}
-            <div className="space-y-2">
+            {/* 印刷横格选项 */}
+            <div className="border-t border-rule divide-y divide-rule">
               {LETTERS.map(ch => {
                 const isSelected = selectedAnswer === ch
                 const isCorrect = showFeedback && ch === q.correctAnswer?.trim()
@@ -787,129 +825,154 @@ export function PracticePage() {
                     key={ch}
                     onClick={() => !disabled && setSelectedAnswer(ch === selectedAnswer ? '' : ch)}
                     disabled={disabled}
-                    className={cn('w-full text-left px-3 py-2.5 rounded-lg border text-sm transition-all',
-                      isCorrect ? 'bg-green-50 border-green-300 text-green-700' :
-                      isWrong ? 'bg-red-50 border-red-300 text-red-700' :
-                      isSelected ? 'bg-purple-50 border-purple-300 text-purple-700' :
-                      'bg-white border-slate-200 text-slate-600 active:bg-slate-50')}
+                    className={cn(
+                      'w-full text-left px-2.5 py-3 text-sm transition-colors flex items-center justify-between',
+                      isCorrect ? 'bg-pine/[0.08] text-pine' :
+                      isWrong ? 'bg-vermilion/[0.08] text-vermilion' :
+                      isSelected ? 'bg-indigoSeal/[0.08] text-indigoSeal' :
+                      'text-ink hover:bg-paper-deep/60'
+                    )}
                   >
-                    <span className="font-medium">{ch}</span>
+                    <div className="flex items-center gap-3">
+                      <span className={cn(
+                        'font-serif-cn w-6 h-6 rounded-full border text-xs font-bold inline-flex items-center justify-center transition-colors',
+                        isCorrect ? 'border-pine bg-pine text-paper' :
+                        isWrong ? 'border-vermilion bg-vermilion text-paper' :
+                        isSelected ? 'border-indigoSeal bg-indigoSeal text-paper' :
+                        'border-ink-faint/60 text-ink-muted'
+                      )}>
+                        {ch}
+                      </span>
+                      <span className="text-xs font-medium">
+                        {isCorrect ? '正确答案' : isWrong ? '你的选择' : isSelected ? '已选中' : `选择 ${ch}`}
+                      </span>
+                    </div>
+                    {isCorrect && <CheckCircle2 size={16} className="text-pine" />}
+                    {isWrong && <XCircle size={16} className="text-vermilion" />}
                   </button>
                 )
               })}
+            </div>
+
+            {/* 刷题模式：朱砂/松绿侧边批注反馈 */}
+            {showFeedback && mode === 'practice' && (
+              <div className={cn(
+                'mt-5 pl-3.5 py-1 border-l-[2.5px] space-y-1.5',
+                results[results.length - 1]?.correct ? 'border-pine' : 'border-vermilion'
+              )}>
+                <div className="flex items-center gap-2">
+                  {results[results.length - 1]?.correct
+                    ? <CheckCircle2 size={15} className="text-pine" />
+                    : <XCircle size={15} className="text-vermilion" />
+                  }
+                  <span className={cn('text-xs font-bold tracking-[0.04em]',
+                    results[results.length - 1]?.correct ? 'text-pine' : 'text-vermilion')}>
+                    {results[results.length - 1]?.correct ? '回答正确' : '批改纠错'} · 正确答案 {q.correctAnswer}
+                  </span>
+                </div>
+                {q.quickDiagnosis?.rootCause && (
+                  <p className="text-xs text-ink leading-relaxed">{q.quickDiagnosis.rootCause}</p>
+                )}
+                {q.quickDiagnosis?.solution && (
+                  <p className="text-xs text-ink-muted leading-relaxed whitespace-pre-wrap">{q.quickDiagnosis.solution}</p>
+                )}
+              </div>
+            )}
           </div>
 
-          {/* 刷题模式：答题反馈 */}
-          {showFeedback && mode === 'practice' && (
-            <div className={cn('mt-4 p-3 rounded-lg', results[results.length - 1]?.correct ? 'bg-green-50' : 'bg-red-50')}>
-              <div className="flex items-center gap-2 mb-1">
-                {results[results.length - 1]?.correct
-                  ? <CheckCircle2 size={16} className="text-green-500" />
-                  : <XCircle size={16} className="text-red-500" />
-                }
-                <span className={results[results.length - 1]?.correct ? 'text-green-600 text-xs font-medium' : 'text-red-600 text-xs font-medium'}>
-                  {results[results.length - 1]?.correct ? '正确' : '错误'} · 正确答案 {q.correctAnswer}
-                </span>
-              </div>
-              {q.quickDiagnosis?.rootCause && (
-                <p className="text-xs text-slate-600 mt-1">{q.quickDiagnosis.rootCause}</p>
-              )}
-              {q.quickDiagnosis?.solution && (
-                <p className="text-xs text-slate-500 mt-0.5">{q.quickDiagnosis.solution}</p>
-              )}
-            </div>
+          {/* 手写 Canvas 层 */}
+          {handwriting && (
+            <canvas
+              ref={canvasRef}
+              className="absolute inset-0 z-10"
+              style={{ touchAction: 'none' }}
+              onPointerDown={handlePointerDown}
+              onPointerMove={handlePointerMove}
+              onPointerUp={handlePointerUp}
+              onPointerLeave={handlePointerUp}
+            />
           )}
         </div>
 
-        {/* 手写 Canvas 层 */}
-        {handwriting && (
-          <canvas
-            ref={canvasRef}
-            className="absolute inset-0 z-10"
-            style={{ touchAction: 'none' }}
-            onPointerDown={handlePointerDown}
-            onPointerMove={handlePointerMove}
-            onPointerUp={handlePointerUp}
-            onPointerLeave={handlePointerUp}
-          />
-        )}
-      </div>
-
         {/* 刷题模式操作 */}
         {mode === 'practice' ? (
-          <>
+          <div className="space-y-3 pt-2 border-t border-rule">
             {showFeedback && (
               <div className="flex gap-2">
                 <button
                   onClick={() => toggleStar(q.id)}
-                  className={cn('flex-1 py-2 rounded-xl text-xs font-medium border flex items-center justify-center gap-1',
-                    isStarred ? 'bg-amber-50 border-amber-300 text-amber-600' : 'bg-white border-slate-200 text-slate-500')}
+                  className={cn('flex-1 py-2 rounded-lg text-xs font-medium border flex items-center justify-center gap-1.5 transition-colors',
+                    isStarred ? 'bg-ochre/10 border-ochre/40 text-ochre' : 'bg-paper-card border-rule text-ink-muted')}
                 >
-                  <Star size={14} fill={isStarred ? 'currentColor' : 'none'} /> {isStarred ? '已收藏' : '收藏'}
+                  <Star size={13} fill={isStarred ? 'currentColor' : 'none'} /> {isStarred ? '已收藏' : '收藏'}
                 </button>
                 <button
                   onClick={() => markMastered(q.id)}
                   disabled={isMastered}
-                  className={cn('flex-1 py-2 rounded-xl text-xs font-medium border',
-                    isMastered ? 'bg-green-50 border-green-200 text-green-500' : 'bg-white border-slate-200 text-slate-500')}
+                  className={cn('flex-1 py-2 rounded-lg text-xs font-medium border transition-colors',
+                    isMastered ? 'bg-pine/10 border-pine/30 text-pine' : 'bg-paper-card border-rule text-ink-muted')}
                 >
                   {isMastered ? '已掌握' : '标记已掌握'}
                 </button>
               </div>
             )}
-            {statsText && <p className="text-center text-xs text-slate-400">{statsText}</p>}
+            {statsText && <p className="text-center text-[11px] text-ink-faint tabular">{statsText}</p>}
             <div className="flex gap-2">
               <button
                 onClick={() => setConfirmType('exit')}
-                className="py-2 px-4 rounded-xl border border-slate-200 text-sm text-slate-500 bg-white shrink-0"
+                className="py-2.5 px-4 rounded-lg border border-rule text-xs font-medium text-ink-muted bg-paper-card shrink-0"
               >退出</button>
               {showFeedback ? (
                 <>
                   {currentIdx > 0 && (
                     <button onClick={prevQuestion}
-                      className="flex-1 py-2 rounded-xl border border-slate-200 text-sm text-slate-500 bg-white"
+                      className="flex-1 py-2.5 rounded-lg border border-rule text-xs font-medium text-ink bg-paper-card"
                     >上一题</button>
                   )}
                   <button onClick={nextQuestion}
-                    className="flex-1 py-2.5 rounded-xl bg-purple-500 text-white text-sm font-medium">
-                    {isLast ? '完成' : '下一题'}
+                    className="flex-1 py-2.5 rounded-lg bg-ink text-paper text-xs font-semibold tracking-[0.04em]">
+                    {isLast ? '完成交卷' : '下一题'}
                   </button>
                 </>
               ) : (
                 <button onClick={submitAnswer} disabled={!selectedAnswer}
-                  className="flex-1 py-2.5 rounded-xl bg-purple-500 text-white text-sm font-medium disabled:opacity-40">
-                  确认
+                  className="flex-1 py-2.5 rounded-lg bg-ink text-paper text-xs font-semibold tracking-[0.04em] disabled:opacity-35">
+                  确认作答
                 </button>
               )}
             </div>
-          </>
+          </div>
         ) : (
-          <>
+          <div className="space-y-3 pt-2 border-t border-rule">
             {/* 考试模式操作 */}
             <div className="flex gap-2">
               <button
                 onClick={() => goToQuestion(currentIdx - 1)}
                 disabled={currentIdx === 0}
-                className="flex-1 py-2 rounded-xl border border-slate-200 text-sm text-slate-500 bg-white disabled:opacity-30"
+                className="flex-1 py-2.5 rounded-lg border border-rule text-xs font-medium text-ink bg-paper-card disabled:opacity-30"
               >上一题</button>
               <button
                 onClick={() => goToQuestion(currentIdx + 1)}
                 disabled={onLastQuestion}
-                className="flex-1 py-2 rounded-xl border border-slate-200 text-sm text-slate-500 bg-white disabled:opacity-30"
+                className="flex-1 py-2.5 rounded-lg border border-rule text-xs font-medium text-ink bg-paper-card disabled:opacity-30"
               >下一题</button>
             </div>
             <div className="flex gap-2 items-center">
-              <span className="text-xs text-slate-400">已答 {answeredCount}/{questions.length}</span>
+              <button
+                onClick={() => setConfirmType('exit')}
+                className="py-2 px-3 rounded-lg border border-rule text-xs text-ink-muted bg-paper-card"
+              >退出</button>
+              <span className="text-xs text-ink-muted tabular ml-1">已答 {answeredCount}/{questions.length}</span>
               {unansweredCount > 0 && (
-                <span className="text-xs text-amber-500">{unansweredCount} 题未答</span>
+                <span className="text-xs text-vermilion tabular">未答 {unansweredCount}</span>
               )}
               <div className="flex-1" />
               <button
                 onClick={() => setConfirmType('submit')}
-                className="py-2 px-5 rounded-xl bg-purple-500 text-white text-sm font-medium"
-              >交卷</button>
+                className="py-2 px-5 rounded-lg bg-ink text-paper text-xs font-semibold tracking-[0.04em]"
+              >交卷评分</button>
             </div>
-          </>
+          </div>
         )}
       </div>
     )
@@ -918,6 +981,7 @@ export function PracticePage() {
   // ─── 阶段 3：结果 ───
   if (phase === 'result' && questions.length > 0) {
     const correctCount = results.filter(r => r.correct).length
+    const rate = results.length > 0 ? Math.round(correctCount / results.length * 100) : 0
     const totalMs = results.reduce((sum, r) => sum + (r.timeMs || 0), 0)
     const timesMs = results.map(r => r.timeMs || 0).filter(t => t > 0)
     const avgMs = timesMs.length > 0 ? totalMs / timesMs.length : 0
@@ -925,43 +989,45 @@ export function PracticePage() {
     const maxMs = timesMs.length > 0 ? Math.max(...timesMs) : 0
 
     return (
-      <div className="space-y-4 animate-fade-in pb-4">
-        <div className="text-center py-4">
-          <div className="w-16 h-16 mx-auto mb-3 rounded-full bg-purple-50 flex items-center justify-center">
-            <Target size={32} className="text-purple-500" />
-          </div>
-          <p className="text-3xl font-bold text-purple-600 mb-1">{correctCount}/{results.length}</p>
-          <p className="text-sm text-slate-500">{results.length > 0 ? `${Math.round(correctCount / results.length * 100)}% 正确率` : ''}</p>
+      <div className="space-y-5 animate-fade-in pb-4">
+        <div className="text-center py-6 border-b border-rule">
+          <p className="text-xs text-ink-muted tracking-[0.1em]">本次作答成绩</p>
+          <p className="font-serif-cn tabular text-[56px] font-bold text-ink leading-none mt-2">
+            {rate}<span className="text-xl font-normal text-ink-muted ml-0.5">%</span>
+          </p>
+          <p className="tabular text-sm text-ink-muted mt-2">
+            答对 <strong className="text-pine">{correctCount}</strong> / 共 {results.length} 题
+          </p>
           {totalMs > 0 && (
-            <div className="flex items-center justify-center gap-3 mt-3 text-xs text-slate-400">
+            <div className="flex items-center justify-center gap-4 mt-4 text-xs text-ink-muted tabular">
               <span className="flex items-center gap-1"><Clock size={12} /> 总耗时 {formatTime(totalMs)}</span>
-              <span>平均 {formatTimeShort(avgMs)}/题</span>
+              <span>均速 {formatTimeShort(avgMs)}/题</span>
             </div>
           )}
           {minMs > 0 && maxMs > 0 && (
-            <p className="text-xs text-slate-400 mt-1">最快 {formatTimeShort(minMs)} · 最慢 {formatTimeShort(maxMs)}</p>
+            <p className="text-[11px] text-ink-faint mt-1 tabular">最快 {formatTimeShort(minMs)} · 最慢 {formatTimeShort(maxMs)}</p>
           )}
         </div>
 
         <button
           onClick={markAllCorrectMastered}
-          className="w-full py-2.5 rounded-xl border border-green-300 text-sm font-medium text-green-600 bg-green-50 active:bg-green-100"
+          className="w-full py-2.5 rounded-lg border border-pine/40 text-xs font-semibold text-pine bg-pine/[0.06] active:bg-pine/10 flex items-center justify-center gap-1.5"
         >
-          ✓ 将所有做对的标记为已掌握
+          <CheckCircle2 size={14} /> 将所有做对的标记为已掌握
         </button>
 
-        <div className="flex gap-2">
+        <div className="flex gap-2.5">
           <button onClick={enterReview}
-            className="flex-1 py-2.5 rounded-xl bg-purple-500 text-white text-sm font-medium">
-            查看回顾
+            className="flex-1 py-2.5 rounded-lg bg-ink text-paper text-xs font-semibold tracking-[0.04em]">
+            逐题回顾
           </button>
           <button onClick={clearPractice}
-            className="flex-1 py-2.5 rounded-xl border border-slate-200 text-sm text-slate-500 bg-white">
+            className="flex-1 py-2.5 rounded-lg border border-rule text-xs font-medium text-ink bg-paper-card">
             再来一轮
           </button>
         </div>
         <button onClick={() => navigate('/')}
-          className="w-full py-2 text-xs text-slate-400 underline">返回首页</button>
+          className="w-full py-1.5 text-xs text-ink-faint hover:text-ink underline">返回概览</button>
       </div>
     )
   }
@@ -982,41 +1048,45 @@ export function PracticePage() {
 
     return (
       <div className="space-y-3 animate-fade-in pb-4">
-        {/* 顶部返回 */}
-        <button
-          onClick={() => setPhase('result')}
-          className="flex items-center gap-1 text-xs text-slate-400 hover:text-slate-600"
-        >
-          <ArrowLeft size={14} /> 返回结果
-        </button>
-
-        {/* 统计概览 */}
-        <div className="flex items-center gap-3 text-xs text-slate-500 bg-white rounded-xl px-4 py-2.5 border border-slate-100">
-          <span>🎯 {correctCount}/{results.length} 正确</span>
-          {totalMs > 0 && (
-            <span className="flex items-center gap-1"><Clock size={12} /> {formatTime(totalMs)}</span>
-          )}
+        {/* 顶部返回 + 成绩摘要 */}
+        <div className="flex items-center justify-between pb-2.5 border-b border-rule">
+          <button
+            onClick={() => setPhase('result')}
+            className="flex items-center gap-1 text-xs text-ink-muted hover:text-ink"
+          >
+            <ArrowLeft size={14} /> 返回成绩
+          </button>
+          <div className="flex items-center gap-3 text-xs text-ink-muted tabular">
+            <span className="flex items-center gap-1 font-semibold text-ink">
+              <Target size={13} className="text-indigoSeal" /> {correctCount}/{results.length}
+            </span>
+            {totalMs > 0 && (
+              <span className="flex items-center gap-1"><Clock size={12} /> {formatTime(totalMs)}</span>
+            )}
+          </div>
         </div>
 
-        {/* 筛选 */}
-        <div className="flex gap-1.5">
+        {/* 文本下划线筛选 */}
+        <div className="flex gap-5 border-b border-rule text-xs">
           {[
-            { v: 'all' as const, label: `全部(${results.length})` },
-            { v: 'wrong' as const, label: `仅错题(${results.filter(r => !r.correct).length})` },
+            { v: 'all' as const, label: `全部 (${results.length})` },
+            { v: 'wrong' as const, label: `仅错题 (${results.filter(r => !r.correct).length})` },
           ].map(opt => (
             <button
               key={opt.v}
               onClick={() => setReviewFilter(opt.v)}
-              className={cn('px-3 py-1.5 rounded-lg text-xs font-medium border',
-                reviewFilter === opt.v ? 'bg-purple-500 text-white border-transparent' : 'bg-white text-slate-500 border-slate-200')}
+              className={cn(
+                'pb-2 border-b-2 -mb-[1px] tabular transition-colors',
+                reviewFilter === opt.v ? 'text-ink font-semibold border-vermilion' : 'text-ink-muted border-transparent'
+              )}
             >{opt.label}</button>
           ))}
         </div>
 
         {/* 题目列表 */}
-        <div className="space-y-2">
+        <div className="divide-y divide-rule">
           {displayItems.length === 0 ? (
-            <p className="text-center text-xs text-slate-400 py-8">没有要回顾的题目</p>
+            <p className="text-center text-xs text-ink-faint py-10">没有需要回顾的题目</p>
           ) : (
             displayItems.map(({ result: r, question: q, latest, index }) => {
               const isExpanded = expandedSet.has(index)
@@ -1026,64 +1096,61 @@ export function PracticePage() {
               const wrongCount = latest?.practiceWrongCount ?? q.practiceWrongCount ?? 0
 
               return (
-                <div key={index}
-                  className={cn('bg-white rounded-xl border shadow-sm overflow-hidden',
-                    r.correct ? 'border-slate-100' : 'border-red-200')}
-                >
+                <div key={index} className="py-2.5">
                   {/* 折叠行 */}
                   <button
                     onClick={() => toggleExpand(index)}
-                    className="w-full flex items-center gap-2 px-4 py-2.5 text-left"
+                    className="w-full flex items-center gap-2 text-left py-1"
                   >
                     {r.correct
-                      ? <CheckCircle2 size={16} className="text-green-400 shrink-0" />
-                      : <XCircle size={16} className="text-red-400 shrink-0" />
+                      ? <CheckCircle2 size={15} className="text-pine shrink-0" />
+                      : <XCircle size={15} className="text-vermilion shrink-0" />
                     }
-                    <span className="text-xs font-medium shrink-0" style={{ color: MODULE_COLORS[q.module] }}>
+                    <span className="text-xs font-semibold shrink-0" style={{ color: MODULE_COLORS[q.module] }}>
                       {MODULE_LABELS[q.module]}
                     </span>
-                    <span className="text-xs text-slate-500 truncate flex-1">
+                    <span className="text-xs text-ink-muted truncate flex-1">
                       {q.questionStem?.slice(0, 40)}{(q.questionStem?.length ?? 0) > 40 ? '...' : ''}
                     </span>
                     {r.timeMs > 0 && (
-                      <span className="text-xs text-slate-400 shrink-0">{formatTimeShort(r.timeMs)}</span>
+                      <span className="text-[11px] text-ink-faint tabular shrink-0">{formatTimeShort(r.timeMs)}</span>
                     )}
                     {isExpanded
-                      ? <ChevronDown size={14} className="text-slate-300 shrink-0" />
-                      : <ChevronRight size={14} className="text-slate-300 shrink-0" />
+                      ? <ChevronDown size={14} className="text-ink-faint shrink-0" />
+                      : <ChevronRight size={14} className="text-ink-faint shrink-0" />
                     }
                   </button>
 
                   {/* 展开内容 */}
                   {isExpanded && (
-                    <div className="px-4 pb-3 space-y-2 border-t border-slate-50 pt-3">
-                      <p className="text-sm text-slate-800 leading-relaxed whitespace-pre-wrap">{q.questionStem}</p>
-                      <div className={cn('text-xs', r.correct ? 'text-green-600' : 'text-red-600')}>
-                        你的答案：{r.userAnswer || '未作答'} → 正确答案：{q.correctAnswer}
-                        {r.timeMs > 0 && <span className="text-slate-400 ml-2">用时 {formatTimeShort(r.timeMs)}</span>}
+                    <div className="mt-2.5 pl-3.5 border-l-2 space-y-2.5" style={{ borderColor: r.correct ? '#1F6E52' : '#C93B2B' }}>
+                      <p className="font-serif-cn text-[14px] text-ink leading-[1.8] whitespace-pre-wrap">{q.questionStem}</p>
+                      <div className={cn('text-xs font-semibold tabular', r.correct ? 'text-pine' : 'text-vermilion')}>
+                        你的答案：{r.userAnswer || '未作答'} · 正确答案：{q.correctAnswer}
+                        {r.timeMs > 0 && <span className="text-ink-faint font-normal ml-2">用时 {formatTimeShort(r.timeMs)}</span>}
                       </div>
                       {q.quickDiagnosis?.rootCause && (
-                        <p className="text-xs text-slate-500">解析：{q.quickDiagnosis.rootCause}</p>
+                        <p className="text-xs text-ink leading-relaxed">错因：{q.quickDiagnosis.rootCause}</p>
                       )}
                       {q.quickDiagnosis?.solution && (
-                        <p className="text-xs text-slate-400">{q.quickDiagnosis.solution}</p>
+                        <p className="text-xs text-ink-muted leading-relaxed whitespace-pre-wrap">{q.quickDiagnosis.solution}</p>
                       )}
                       {practiceCount > 0 && (
-                        <p className="text-xs text-slate-400">练习统计：做错 {wrongCount}/{practiceCount} 次</p>
+                        <p className="text-[11px] text-ink-faint tabular">累计练习：做错 {wrongCount}/{practiceCount} 次</p>
                       )}
                       <div className="flex gap-2 pt-1">
                         <button
                           onClick={() => toggleStar(q.id)}
-                          className={cn('flex-1 py-1.5 rounded-lg text-xs font-medium border flex items-center justify-center gap-1',
-                            isStarred ? 'bg-amber-50 border-amber-300 text-amber-600' : 'bg-white border-slate-200 text-slate-500')}
+                          className={cn('flex-1 py-1.5 rounded-md text-xs font-medium border flex items-center justify-center gap-1',
+                            isStarred ? 'bg-ochre/10 border-ochre/40 text-ochre' : 'bg-paper-card border-rule text-ink-muted')}
                         >
                           <Star size={12} fill={isStarred ? 'currentColor' : 'none'} /> {isStarred ? '已收藏' : '收藏'}
                         </button>
                         <button
                           onClick={() => markMastered(q.id)}
                           disabled={isMastered}
-                          className={cn('flex-1 py-1.5 rounded-lg text-xs font-medium border',
-                            isMastered ? 'bg-green-50 border-green-200 text-green-500' : 'bg-white border-slate-200 text-slate-500')}
+                          className={cn('flex-1 py-1.5 rounded-md text-xs font-medium border',
+                            isMastered ? 'bg-pine/10 border-pine/30 text-pine' : 'bg-paper-card border-rule text-ink-muted')}
                         >{isMastered ? '已掌握' : '标记已掌握'}</button>
                         <button
                           onClick={() => {
@@ -1096,7 +1163,7 @@ export function PracticePage() {
                             })
                             navigate(`/mistakes/${q.id}`)
                           }}
-                          className="py-1.5 px-3 rounded-lg text-xs font-medium border border-slate-200 text-slate-500 bg-white"
+                          className="py-1.5 px-3 rounded-md text-xs font-medium border border-rule text-ink bg-paper-card"
                         >详情</button>
                       </div>
                     </div>
@@ -1108,13 +1175,13 @@ export function PracticePage() {
         </div>
 
         {/* 底部 */}
-        <div className="flex gap-2">
+        <div className="flex gap-2.5 pt-2">
           <button onClick={clearPractice}
-            className="flex-1 py-2.5 rounded-xl border border-slate-200 text-sm text-slate-500 bg-white">
+            className="flex-1 py-2.5 rounded-lg border border-rule text-xs font-medium text-ink bg-paper-card">
             退出
           </button>
           <button onClick={clearPractice}
-            className="flex-1 py-2.5 rounded-xl bg-purple-500 text-white text-sm font-medium">
+            className="flex-1 py-2.5 rounded-lg bg-ink text-paper text-xs font-semibold">
             再来一轮
           </button>
         </div>
@@ -1125,11 +1192,11 @@ export function PracticePage() {
   // 兜底：状态异常时显示恢复按钮而不是白屏
   return (
     <div className="text-center py-16 animate-fade-in">
-      <p className="text-slate-400 text-sm mb-1">页面状态异常</p>
-      <p className="text-xs text-slate-400 mb-4">phase={phase} q={questions.length} r={results.length}</p>
+      <p className="text-ink-muted text-sm mb-1">页面状态异常</p>
+      <p className="text-xs text-ink-faint mb-4">phase={phase} q={questions.length} r={results.length}</p>
       <button
         onClick={() => { clearReviewCache(); clearPractice() }}
-        className="px-5 py-2 rounded-xl bg-purple-500 text-white text-sm font-medium"
+        className="px-5 py-2 rounded-lg bg-ink text-paper text-xs font-semibold"
       >返回练习首页</button>
     </div>
   )

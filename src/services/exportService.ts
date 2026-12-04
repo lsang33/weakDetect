@@ -45,9 +45,8 @@ function generateHtml(mistakes: MistakeRecord[], mode: 'full' | 'exam'): string 
     const moduleLabel = MODULE_LABELS[m.module] || m.module
     const errorLabel = ERROR_TYPE_LABELS[m.errorType] || m.errorType
 
-    let body = ''
-    if (mode === 'full') {
-      body = `
+    const body = mode === 'full'
+      ? `
         <div class="meta">
           <span class="module">${moduleLabel}</span>
           <span class="knowledge">${m.knowledgePoint}</span>
@@ -62,16 +61,14 @@ function generateHtml(mistakes: MistakeRecord[], mode: 'full' | 'exam'): string 
         ${m.quickDiagnosis?.rootCause ? `<div class="analysis">解析：${esc(m.quickDiagnosis.rootCause)}</div>` : ''}
         ${m.quickDiagnosis?.solution ? `<div class="analysis">方法：${esc(m.quickDiagnosis.solution)}</div>` : ''}
       `
-    } else {
-      body = `
+      : `
         <div class="meta">
           <span class="module">${moduleLabel}</span>
           <span class="knowledge">${m.knowledgePoint}</span>
         </div>
         <div class="stem">${esc(m.questionStem || '(无原文)')}</div>
-        <div class="answer exam-answer">答案：[　　　　]</div>
+        <div class="answer exam-answer">答案：[&emsp;&emsp;&emsp;&emsp;]</div>
       `
-    }
 
     return `<div class="item"><div class="num">${i + 1}.</div><div class="content">${body}</div></div>`
   }).join('\n')

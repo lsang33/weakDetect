@@ -1,4 +1,5 @@
 import type { MistakeRecord } from '../models/mistake'
+import { parseJson } from './diagnosisCore'
 
 const DS_URL = 'https://api.deepseek.com/v1/chat/completions'
 
@@ -70,8 +71,20 @@ ${questionDetails}
 只返回 JSON。`
 
   const text = await callDS(prompt, apiKey, model)
-  const parsed = JSON.parse(text.replace(/```json\s*/g, '').replace(/```\s*/g, '').trim())
-  return { ...parsed, perQuestionAnalysis: parsed.perQuestionAnalysis || parsed.perQuestion || {} }
+  const fallback: ModuleAnalysisResult & { perQuestion?: Record<string, string> } = {
+    summary: '',
+    patterns: [],
+    perQuestionAnalysis: {},
+  }
+  const parsed = parseJson<ModuleAnalysisResult & { perQuestion?: Record<string, string> }>(text, fallback)
+  if (!parsed.summary && parsed.patterns.length === 0) {
+    throw new Error(`AI 返回格式异常，无法解析 JSON：${text.slice(0, 200)}`)
+  }
+  return {
+    summary: parsed.summary,
+    patterns: Array.isArray(parsed.patterns) ? parsed.patterns : [],
+    perQuestionAnalysis: parsed.perQuestionAnalysis || parsed.perQuestion || {},
+  }
 }
 
 /** 根据弱点模式生成练习题 */
@@ -101,6 +114,19 @@ export async function generatePractice(
 {"stem":"题干","options":["A. xxx","B. xxx","C. xxx","D. xxx"],"correctAnswer":"A","explanation":"解析（说明为什么选这个，以及干扰项错在哪）"}`
 
   const text = await callDS(prompt, apiKey, model)
-  const result = JSON.parse(text.replace(/```json\s*/g, '').replace(/```\s*/g, '').trim())
-  return Array.isArray(result) ? result : []
+  let cleaned = text.replace(/```json\s*/g, '').replace(/```\s*/g, '').trim()
+  cleaned = cleaned.replace(/"([^"\\]|\\.)*"/g, m => m.replace(/\n/g, '\\n').replace(/\r/g, '\\r').replace(/\t/g, '\\t'))
+  try {
+    const result = JSON.parse(cleaned)
+    return Array.isArray(result) ? result : []
+  } catch {
+    const match = cleaned.match(/\[[\s\S]*\]/)
+    if (match) {
+      try {
+        const result = JSON.parse(match[0])
+        return Array.isArray(result) ? result : []
+      } catch { /* fall through */ }
+    }
+    throw new Error(`AI 返回练习题格式异常：${cleaned.slice(0, 200)}`)
+  }
 }

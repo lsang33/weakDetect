@@ -134,9 +134,7 @@ export async function diagnose(
   ], 8000)
   const step1 = parseJson<Step1Result>(s1, DEFAULT_STEP1)
 
-  let { solution, traps, userErrorCause, improvementMethod } = step1
-  let step1bCalled = false
-  let s1b = ''
+  const { solution, traps, userErrorCause, improvementMethod } = step1
   let aiAnswer = cleanAnswer(step1.aiAnswer)
   const originalAiAnswer = aiAnswer
   const derived = deriveAnswer(step1.solution, questionStem)

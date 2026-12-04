@@ -1,7 +1,6 @@
 import { useLiveQuery } from 'dexie-react-hooks'
-import { useMemo } from 'react'
 import { mistakeRepository } from '../db/repositories/mistakeRepository'
-import type { MistakeRecord, CreateMistakeInput, UpdateMistakeInput, ImprovementAttempt } from '../models/mistake'
+import type { CreateMistakeInput, UpdateMistakeInput, ImprovementAttempt } from '../models/mistake'
 import type { AnalysisCoverage } from '../models/analytics'
 
 export function useMistakes() {

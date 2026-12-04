@@ -98,7 +98,7 @@ export async function analyzeExamImage(imageFile: File, apiKey: string): Promise
 
 {
   "questionStem": "题目完整原文，包括所有选项",
-  "module": "言语理解与表达/数量关系/判断推理/资料分析/常识判断",
+  "module": "言语理解与表达/数量关系/判断推理/资料分析/常识判断/政治理论",
   "knowledgePoint": "具体知识点，如：排列组合-分类讨论/主旨概括-转折关系/增长率计算-基期比重",
   "subCategory": "细分考点，如：容斥原理/工程问题/细节理解题",
   "correctAnswer": "正确答案（单个选项字母或数值）",
@@ -108,7 +108,7 @@ export async function analyzeExamImage(imageFile: File, apiKey: string): Promise
 }
 
 注意：
-- module 必须是五个选项之一，不要加其他文字
+- module 必须是六个选项之一，不要加其他文字
 - 如果图片中有打钩、划线等标记，正确答案是标记的选项
 - 如果有"答案：C"等标识，以标识为准
 - knowledgePoint 要具体到题型特征，不要笼统
@@ -139,7 +139,7 @@ export async function analyzeExamImageBatch(imageFile: File, apiKey: string): Pr
 
 {
   "questionStem": "题目完整原文，包括所有选项",
-  "module": "言语理解与表达/数量关系/判断推理/资料分析/常识判断",
+  "module": "言语理解与表达/数量关系/判断推理/资料分析/常识判断/政治理论",
   "knowledgePoint": "具体知识点，如：排列组合-分类讨论/主旨概括-转折关系/增长率计算-基期比重",
   "subCategory": "细分考点，如：容斥原理/工程问题/细节理解题",
   "correctAnswer": "正确答案（单个选项字母或数值）",
@@ -149,6 +149,7 @@ export async function analyzeExamImageBatch(imageFile: File, apiKey: string): Pr
 }
 
 注意：
+- module 必须是六个选项之一，不要加其他文字
 - 尽可能识别图片中所有题目，按顺序排列
 - 如果某道题不完整或无法识别，跳过它
 - 如果图片中只有一道题，仍然返回数组格式 [{...}]

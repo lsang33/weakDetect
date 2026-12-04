@@ -5,41 +5,53 @@ import { PageHeader } from './PageHeader'
 import { FAB } from './FAB'
 import { useMemo } from 'react'
 
-const pageConfig: Record<string, { title: string; subtitle?: string; showFAB: boolean; showSettings?: boolean }> = {
-  '/': { title: '备考概览', showFAB: true, showSettings: true },
-  '/log': { title: '记录错题', subtitle: '认真分析每一次错误', showFAB: false },
+interface PageMeta {
+  title: string
+  subtitle?: string
+  showSeal?: boolean
+  showFAB: boolean
+  showSettings?: boolean
+  showBack?: boolean
+}
+
+const pageConfig: Record<string, PageMeta> = {
+  '/': { title: '上岸错题集', showSeal: true, showFAB: false, showSettings: true },
+  '/log': { title: '录入错题', subtitle: '以题溯因，逐项攻克', showFAB: false },
   '/mistakes': { title: '错题本', showFAB: true },
   '/analytics': { title: '统计分析', showFAB: false },
-  '/review': { title: '练习', showFAB: false },
-  '/batch': { title: '综合分析', showFAB: false },
-  '/settings': { title: '设置', showFAB: false },
+  '/review': { title: '专项练习', showFAB: false },
+  '/batch': { title: '综合分析', subtitle: '按模块跨题聚类共性弱点', showFAB: false, showBack: true },
+  '/settings': { title: '设置与备份', showFAB: false, showBack: true },
 }
 
 export function MobileShell() {
   const location = useLocation()
   const navigate = useNavigate()
-  const config = useMemo(() => {
+  const config = useMemo<PageMeta>(() => {
     if (location.pathname.startsWith('/mistakes/') && location.pathname !== '/mistakes') {
       return { title: '错题详情', showFAB: false, showSettings: false }
     }
-    return pageConfig[location.pathname] || { title: '错题分析', showFAB: false, showSettings: false }
+    return pageConfig[location.pathname] || { title: '上岸错题集', showFAB: false }
   }, [location.pathname])
 
   return (
-    <div className="min-h-screen bg-slate-50">
+    <div className="min-h-screen">
       <PageHeader
         title={config.title}
         subtitle={config.subtitle}
+        showSeal={config.showSeal}
+        onBack={config.showBack ? () => navigate(-1) : undefined}
         actions={config.showSettings ? (
           <button
             onClick={() => navigate('/settings')}
-            className="p-1.5 -mr-1 rounded-lg text-slate-400 hover:text-slate-600 hover:bg-slate-100"
+            aria-label="设置"
+            className="p-1.5 -mr-1 rounded-lg text-ink-muted hover:text-ink hover:bg-paper-deep transition-colors"
           >
-            <Settings size={20} />
+            <Settings size={19} strokeWidth={1.8} />
           </button>
         ) : undefined}
       />
-      <main className="pb-24 pt-1 max-w-lg mx-auto px-4">
+      <main className="pb-24 pt-3 max-w-lg mx-auto px-4">
         <Outlet />
       </main>
       {config.showFAB && <FAB />}

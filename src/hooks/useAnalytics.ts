@@ -5,10 +5,11 @@ import { computeSummary } from '../services/analyticsService'
 import type { AnalyticsSummary } from '../models/analytics'
 
 export function useAnalytics(): AnalyticsSummary | undefined {
-  const mistakes = useLiveQuery(() => mistakeRepository.getAll(), []) ?? []
+  const rawMistakes = useLiveQuery(() => mistakeRepository.getAll(), [])
 
   return useMemo(() => {
+    const mistakes = rawMistakes ?? []
     if (mistakes.length === 0) return undefined
     return computeSummary(mistakes)
-  }, [mistakes])
+  }, [rawMistakes])
 }

@@ -1,6 +1,6 @@
 import { useState, useRef } from 'react'
 import { Camera, Image, X, RefreshCw, Crop } from 'lucide-react'
-import ReactCrop, { type Crop as CropType, centerCrop, makeAspectCrop } from 'react-image-crop'
+import ReactCrop, { type Crop as CropType } from 'react-image-crop'
 import 'react-image-crop/dist/ReactCrop.css'
 import { analyzeExamImage, analyzeExamImageBatch, type OcrResult } from '../services/ocrService'
 
@@ -101,29 +101,29 @@ export function CameraCapture({ onResult, batchMode, onBatchResult }: {
       {status === 'idle' && (
         <div className="flex gap-2">
           <button onClick={() => handlePick(cameraRef)}
-            className="flex-1 py-3 rounded-xl bg-purple-500 hover:bg-purple-600 active:scale-[0.98] text-white font-medium flex items-center justify-center gap-2 transition-all">
-            <Camera size={20} /> 拍照
+            className="flex-1 py-2.5 rounded-lg bg-ink hover:bg-ink/90 active:scale-[0.98] text-paper text-xs font-semibold flex items-center justify-center gap-2 transition-all">
+            <Camera size={16} /> 拍照识题
           </button>
           <button onClick={() => handlePick(galleryRef)}
-            className="flex-1 py-3 rounded-xl bg-slate-500 hover:bg-slate-600 active:scale-[0.98] text-white font-medium flex items-center justify-center gap-2 transition-all">
-            <Image size={20} /> 相册
+            className="flex-1 py-2.5 rounded-lg border border-ink bg-paper-card hover:bg-paper-deep active:scale-[0.98] text-ink text-xs font-semibold flex items-center justify-center gap-2 transition-all">
+            <Image size={16} /> 从相册选图
           </button>
         </div>
       )}
 
       {status === 'crop' && imgSrc && (
-        <div className="bg-white rounded-xl border border-slate-200 overflow-hidden animate-fade-in">
-          <div className="bg-purple-50 px-3 py-2 flex items-center gap-2 border-b border-purple-100">
-            <Crop size={14} className="text-purple-500" />
-            <span className="text-xs text-purple-600 font-medium">拖动边框裁切题目区域</span>
+        <div className="bg-paper-card rounded-lg border border-rule overflow-hidden animate-fade-in">
+          <div className="bg-paper-deep px-3 py-2 flex items-center gap-2 border-b border-rule">
+            <Crop size={14} className="text-indigoSeal" />
+            <span className="text-xs text-ink font-medium">拖动边框裁切题目区域</span>
           </div>
           <ReactCrop crop={crop} onChange={c => setCrop(c)} aspect={undefined} minWidth={40} minHeight={30} keepSelection>
-            <img ref={imgRef} src={imgSrc} alt="" className="max-h-72 w-full object-contain bg-slate-100" />
+            <img ref={imgRef} src={imgSrc} alt="" className="max-h-72 w-full object-contain bg-paper-deep" />
           </ReactCrop>
-          <div className="p-3 flex gap-2">
-            <button onClick={reset} className="flex-1 py-2 rounded-lg border border-slate-200 text-sm text-slate-600">重新选择</button>
+          <div className="p-3 flex gap-2 border-t border-rule">
+            <button onClick={reset} className="flex-1 py-2 rounded-lg border border-rule bg-paper text-xs font-medium text-ink-muted">重新选择</button>
             <button onClick={handleCrop}
-              className="flex-1 py-2 rounded-lg bg-purple-500 text-white text-sm font-medium active:scale-[0.98] transition-all">
+              className="flex-1 py-2 rounded-lg bg-ink text-paper text-xs font-semibold active:scale-[0.98] transition-all">
               确认识别
             </button>
           </div>
@@ -131,26 +131,26 @@ export function CameraCapture({ onResult, batchMode, onBatchResult }: {
       )}
 
       {status === 'analyzing' && (
-        <div className="py-4 rounded-xl bg-purple-50 border border-purple-200 text-center animate-fade-in">
-          <RefreshCw size={24} className="text-purple-500 mx-auto animate-spin mb-2" />
-          <p className="text-sm text-purple-600 font-medium">AI 正在识别题目...</p>
+        <div className="py-4 rounded-lg bg-paper-card border border-rule text-center animate-fade-in">
+          <RefreshCw size={20} className="text-indigoSeal mx-auto animate-spin mb-2" />
+          <p className="text-xs text-ink font-medium">正在识别题目内容...</p>
         </div>
       )}
 
       {status === 'done' && (
-        <div className="py-3 rounded-xl bg-green-50 border border-green-200 text-center animate-fade-in">
-          <p className="text-sm text-green-600 font-medium">✅ 识别完成，表单已自动填写</p>
-          <button onClick={reset} className="text-xs text-purple-500 mt-2 underline">重新拍照</button>
+        <div className="py-3 rounded-lg bg-pine/10 border border-pine/30 text-center animate-fade-in">
+          <p className="text-xs text-pine font-semibold">识别完成，表单已自动填写</p>
+          <button onClick={reset} className="text-[11px] text-indigoSeal mt-1.5 underline">重新拍照</button>
         </div>
       )}
 
       {status === 'error' && (
-        <div className="p-3 rounded-xl bg-red-50 border border-red-200 animate-fade-in">
+        <div className="p-3 rounded-lg bg-vermilion/5 border border-vermilion/30 animate-fade-in">
           <div className="flex items-start justify-between gap-2">
-            <p className="text-sm text-red-600">{errorMsg}</p>
-            <button onClick={reset}><X size={16} className="text-red-400" /></button>
+            <p className="text-xs text-vermilion">{errorMsg}</p>
+            <button onClick={reset}><X size={15} className="text-vermilion" /></button>
           </div>
-          <button onClick={reset} className="text-xs text-red-400 underline mt-2">重试</button>
+          <button onClick={reset} className="text-[11px] text-vermilion underline mt-2">重试</button>
         </div>
       )}
     </div>

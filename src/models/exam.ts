@@ -83,22 +83,32 @@ export const ERROR_TYPE_SHORT_LABELS: Record<ErrorType, string> = {
   [ErrorType.MISREADING]: '审题',
 }
 
-/** 模块颜色映射 */
+/** 模块颜色映射（墨韵考卷 6 色板，拉开数量与政治色相） */
 export const MODULE_COLORS: Record<ExamModule, string> = {
-  [ExamModule.VERBAL]: '#3B82F6',
-  [ExamModule.QUANTITATIVE]: '#EF4444',
-  [ExamModule.JUDGMENT]: '#8B5CF6',
-  [ExamModule.DATA_ANALYSIS]: '#F59E0B',
-  [ExamModule.COMMON_KNOWLEDGE]: '#10B981',
-  [ExamModule.POLITICAL]: '#DC2626',
+  [ExamModule.VERBAL]: '#1B3B6F',
+  [ExamModule.QUANTITATIVE]: '#C93B2B',
+  [ExamModule.JUDGMENT]: '#5B3E96',
+  [ExamModule.DATA_ANALYSIS]: '#A15C07',
+  [ExamModule.COMMON_KNOWLEDGE]: '#1F6E52',
+  [ExamModule.POLITICAL]: '#8E2949',
+}
+
+/** 模块浅底色映射（用于柔和标签与选中态） */
+export const MODULE_BG_COLORS: Record<ExamModule, string> = {
+  [ExamModule.VERBAL]: '#EBF0F7',
+  [ExamModule.QUANTITATIVE]: '#FAECEA',
+  [ExamModule.JUDGMENT]: '#F1EEF8',
+  [ExamModule.DATA_ANALYSIS]: '#F8F0E0',
+  [ExamModule.COMMON_KNOWLEDGE]: '#E8F3EE',
+  [ExamModule.POLITICAL]: '#F6EAEF',
 }
 
 /** 错误类型颜色映射 */
 export const ERROR_TYPE_COLORS: Record<ErrorType, string> = {
-  [ErrorType.KNOWLEDGE_GAP]: '#EF4444',
-  [ErrorType.CARELESSNESS]: '#F59E0B',
-  [ErrorType.TIME_PRESSURE]: '#3B82F6',
-  [ErrorType.MISREADING]: '#8B5CF6',
+  [ErrorType.KNOWLEDGE_GAP]: '#C93B2B',
+  [ErrorType.CARELESSNESS]: '#B4690E',
+  [ErrorType.TIME_PRESSURE]: '#1B3B6F',
+  [ErrorType.MISREADING]: '#5B3E96',
 }
 
 /** 录入方式标签 */

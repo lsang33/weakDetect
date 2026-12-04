@@ -2,7 +2,7 @@ import type { MistakeRecord } from '../models/mistake'
 import type { WeeklyTrendPoint } from '../models/analytics'
 import type { ExamModule, ErrorType } from '../models/exam'
 import { ALL_MODULES, ALL_ERROR_TYPES } from '../lib/constants'
-import { getWeekRange, isWithinLastNDays } from '../lib/dateUtils'
+import { getWeekRange } from '../lib/dateUtils'
 
 /** 统计每个模块的错误数量 */
 export function countByModule(mistakes: MistakeRecord[]): Record<ExamModule, number> {

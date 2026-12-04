@@ -1,7 +1,4 @@
 export { db } from './database'
 export { mistakeRepository } from './repositories/mistakeRepository'
-export { reviewPlanRepository } from './repositories/reviewPlanRepository'
-export { analysisReportRepository } from './repositories/analysisReportRepository'
 export { moduleAnalysisRepository } from './repositories/moduleAnalysisRepository'
-export { practiceRepository } from './repositories/practiceRepository'
 export { practiceRecordRepository } from './repositories/practiceRecordRepository'
