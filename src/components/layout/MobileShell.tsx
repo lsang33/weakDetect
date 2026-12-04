@@ -15,7 +15,7 @@ interface PageMeta {
 }
 
 const pageConfig: Record<string, PageMeta> = {
-  '/': { title: '上岸错题集', showSeal: true, showFAB: false, showSettings: true },
+  '/': { title: '错题集', showSeal: true, showFAB: false, showSettings: true },
   '/log': { title: '录入错题', subtitle: '以题溯因，逐项攻克', showFAB: false },
   '/mistakes': { title: '错题本', showFAB: true },
   '/analytics': { title: '统计分析', showFAB: false },
@@ -31,7 +31,7 @@ export function MobileShell() {
     if (location.pathname.startsWith('/mistakes/') && location.pathname !== '/mistakes') {
       return { title: '错题详情', showFAB: false, showSettings: false }
     }
-    return pageConfig[location.pathname] || { title: '上岸错题集', showFAB: false }
+    return pageConfig[location.pathname] || { title: '错题集', showFAB: false }
   }, [location.pathname])
 
   return (

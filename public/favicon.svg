@@ -1,4 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64">
-  <rect width="64" height="64" rx="12" fill="#3B82F6"/>
-  <text x="32" y="42" text-anchor="middle" font-family="'PingFang SC','Hiragino Sans GB','Microsoft YaHei',sans-serif" font-size="30" font-weight="bold" fill="white">上岸</text>
+  <rect width="64" height="64" rx="14" fill="#F7F5F0"/>
+  <rect x="8" y="8" width="48" height="48" rx="8" fill="none" stroke="#C93B2B" stroke-width="3.5"/>
+  <text x="32" y="43" text-anchor="middle" font-family="'Songti SC','Noto Serif SC','STSong','PingFang SC',serif" font-size="32" font-weight="700" fill="#C93B2B">集</text>
 </svg>

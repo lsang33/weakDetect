@@ -632,7 +632,7 @@ export function SettingsPage() {
 
       {/* 关于 */}
       <section className="text-xs text-ink-faint leading-relaxed space-y-1">
-        <p className="font-serif-cn font-bold text-ink-muted">上岸错题集 · v1.0</p>
+        <p className="font-serif-cn font-bold text-ink-muted">错题集 · v1.0</p>
         <p>所有错题与记录仅存于本地浏览器，支持离线使用与主屏幕安装。</p>
         <p className="tabular text-[11px]">构建时间：{typeof __BUILD_TIME__ === 'string' && __BUILD_TIME__ !== 'undefined' ? __BUILD_TIME__ : new Date().toLocaleString('zh-CN', { timeZone: 'Asia/Shanghai' })}</p>
       </section>

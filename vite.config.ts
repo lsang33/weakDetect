@@ -24,8 +24,8 @@ export default defineConfig({
       registerType: 'autoUpdate',
       includeAssets: ['favicon.svg', 'icon-192.svg', 'icon-512.svg'],
       manifest: {
-        name: '上岸 — 公务员备考助手',
-        short_name: '上岸',
+        name: '错题集',
+        short_name: '错题集',
         description: '公务员考试错题分析工具，追踪薄弱点，精准复习',
         theme_color: '#F7F5F0',
         background_color: '#F7F5F0',

@@ -23,7 +23,7 @@ export function DashboardPage() {
     if (lastBackup !== today && mistakes.length >= 3) {
       const timer = setTimeout(async () => {
         try {
-          const backup = await buildFullBackup('上岸_自动备份')
+          const backup = await buildFullBackup('错题集_自动备份')
           const url = URL.createObjectURL(backup.blob)
           const a = document.createElement('a')
           a.href = url

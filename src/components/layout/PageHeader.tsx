@@ -30,7 +30,7 @@ export function PageHeader({ title, subtitle, showSeal, onBack, actions, classNa
               className="font-serif-cn inline-flex items-center justify-center w-6 h-6 border-[1.5px] border-vermilion text-vermilion text-xs font-bold rounded-[4px] shrink-0 select-none"
               aria-hidden="true"
             >
-              岸
+              集
             </span>
           )}
           <div className="min-w-0">
