@@ -1,1 +1,5 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512"><rect width="512" height="512" rx="80" fill="#3B82F6"/><text x="256" y="280" text-anchor="middle" font-family="sans-serif" font-size="180" font-weight="bold" fill="white">错</text><text x="256" y="380" text-anchor="middle" font-family="sans-serif" font-size="56" fill="rgba(255,255,255,0.8)">题</text></svg>
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512">
+  <rect width="512" height="512" rx="108" fill="#F7F5F0"/>
+  <rect x="64" y="64" width="384" height="384" rx="58" fill="none" stroke="#C93B2B" stroke-width="26"/>
+  <text x="256" y="348" text-anchor="middle" font-family="'Songti SC','Noto Serif SC','STSong','PingFang SC',serif" font-size="262" font-weight="700" fill="#C93B2B">集</text>
+</svg>
