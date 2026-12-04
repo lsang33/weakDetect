@@ -1,47 +1,88 @@
-import { useState, useRef } from 'react'
-import { Camera, Image, X, RefreshCw, Crop } from 'lucide-react'
+import { useState, useRef, useEffect, useCallback } from 'react'
+import { Camera, Image, Images, X, RefreshCw, Crop, Zap } from 'lucide-react'
 import ReactCrop, { type Crop as CropType } from 'react-image-crop'
 import 'react-image-crop/dist/ReactCrop.css'
 import { analyzeExamImage, analyzeExamImageBatch, type OcrResult } from '../services/ocrService'
 
 const API_ERR = '请先在设置页填写通义千问 API Key'
 
-/** canvas 裁切 */
+/** canvas 裁切（同时兼容 px 与 % 单位） */
 function cropImage(image: HTMLImageElement, crop: CropType): Promise<File> {
   return new Promise((resolve) => {
     const canvas = document.createElement('canvas')
-    const scaleX = image.naturalWidth / image.width
-    const scaleY = image.naturalHeight / image.height
-    canvas.width = crop.width * scaleX
-    canvas.height = crop.height * scaleY
+    const isPct = crop.unit === '%'
+    const sx = isPct ? (crop.x / 100) * image.naturalWidth : crop.x * (image.naturalWidth / image.width)
+    const sy = isPct ? (crop.y / 100) * image.naturalHeight : crop.y * (image.naturalHeight / image.height)
+    const sw = isPct ? (crop.width / 100) * image.naturalWidth : crop.width * (image.naturalWidth / image.width)
+    const sh = isPct ? (crop.height / 100) * image.naturalHeight : crop.height * (image.naturalHeight / image.height)
+
+    canvas.width = Math.max(1, Math.round(sw))
+    canvas.height = Math.max(1, Math.round(sh))
     const ctx = canvas.getContext('2d')!
-    ctx.drawImage(
-      image,
-      crop.x * scaleX, crop.y * scaleY, crop.width * scaleX, crop.height * scaleY,
-      0, 0, canvas.width, canvas.height,
-    )
+    ctx.drawImage(image, sx, sy, sw, sh, 0, 0, canvas.width, canvas.height)
     canvas.toBlob((blob) => {
       resolve(new File([blob!], 'crop.jpg', { type: 'image/jpeg' }))
     }, 'image/jpeg', 0.85)
   })
 }
 
-export function CameraCapture({ onResult, batchMode, onBatchResult }: {
+export function CameraCapture({
+  onResult,
+  batchMode,
+  onBatchResult,
+  pastedFile,
+  onPastedFileConsumed,
+}: {
   onResult: (result: OcrResult) => void
   batchMode?: boolean
-  onBatchResult?: (results: OcrResult[]) => void
+  onBatchResult?: (results: OcrResult[], failedCount?: number) => void
+  pastedFile?: File | null
+  onPastedFileConsumed?: () => void
 }) {
   const [status, setStatus] = useState<'idle' | 'crop' | 'analyzing' | 'done' | 'error'>('idle')
   const [errorMsg, setErrorMsg] = useState('')
+  const [progressText, setProgressText] = useState('')
   const [imgSrc, setImgSrc] = useState('')
   const [crop, setCrop] = useState<CropType>()
   const imgRef = useRef<HTMLImageElement | null>(null)
+  const rawFileRef = useRef<File | null>(null)
   const cameraRef = useRef<HTMLInputElement>(null)
   const galleryRef = useRef<HTMLInputElement>(null)
+  const multiGalleryRef = useRef<HTMLInputElement>(null)
+  const cancelMultiRef = useRef(false)
+
+  const openSingleFileForCrop = useCallback((file: File) => {
+    const apiKey = localStorage.getItem('dashscope_key')
+    if (!apiKey) {
+      setStatus('error')
+      setErrorMsg(API_ERR)
+      return
+    }
+    rawFileRef.current = file
+    setImgSrc(prev => {
+      if (prev) URL.revokeObjectURL(prev)
+      return URL.createObjectURL(file)
+    })
+    setCrop({ unit: '%', width: 92, height: 80, x: 4, y: 4 })
+    setStatus('crop')
+    setErrorMsg('')
+  }, [])
+
+  // 接收外部粘贴过来的图片文件
+  useEffect(() => {
+    if (!pastedFile) return
+    const timer = setTimeout(() => {
+      openSingleFileForCrop(pastedFile)
+      onPastedFileConsumed?.()
+    }, 0)
+    return () => clearTimeout(timer)
+  }, [pastedFile, openSingleFileForCrop, onPastedFileConsumed])
 
   function handlePick(ref: React.RefObject<HTMLInputElement | null>) {
     if (!localStorage.getItem('dashscope_key')) {
-      setStatus('error'); setErrorMsg(API_ERR); return
+      setStatus('error')
+      setErrorMsg(API_ERR)
+      return
     }
     ref.current?.click()
   }
@@ -49,18 +90,94 @@ export function CameraCapture({ onResult, batchMode, onBatchResult }: {
   function handleFile(e: React.ChangeEvent<HTMLInputElement>) {
     const file = e.target.files?.[0]
     if (!file) return
-    const url = URL.createObjectURL(file)
-    setImgSrc(url)
-    setCrop({ unit: '%', width: 85, height: 65, x: 7.5, y: 0 })
-    setStatus('crop')
+    openSingleFileForCrop(file)
+  }
+
+  /** 多图连选：默认跳过逐张裁切，按队列批量 OCR（单张失败不影响其余） */
+  async function handleMultiFiles(e: React.ChangeEvent<HTMLInputElement>) {
+    const files = Array.from(e.target.files || [])
+    e.target.value = ''
+    if (files.length === 0) return
+
+    const apiKey = localStorage.getItem('dashscope_key')
+    if (!apiKey) {
+      setStatus('error')
+      setErrorMsg(API_ERR)
+      return
+    }
+
+    if (files.length === 1 && !onBatchResult) {
+      openSingleFileForCrop(files[0])
+      return
+    }
+
+    cancelMultiRef.current = false
+    setStatus('analyzing')
     setErrorMsg('')
+
+    const collected: OcrResult[] = []
+    let failedCount = 0
+
+    for (let i = 0; i < files.length; i++) {
+      if (cancelMultiRef.current) break
+      setProgressText(`正在识别第 ${i + 1} / ${files.length} 张截图...`)
+      try {
+        const res = await analyzeExamImage(files[i], apiKey)
+        collected.push(res)
+      } catch {
+        failedCount++
+      }
+    }
+
+    setProgressText('')
+
+    if (collected.length === 0) {
+      setStatus('error')
+      setErrorMsg(cancelMultiRef.current ? '已取消批量识别' : '所有图片均识别失败，请检查网络或 API Key')
+      return
+    }
+
+    setStatus('idle')
+    if (onBatchResult) {
+      onBatchResult(collected, failedCount)
+    } else if (collected[0]) {
+      onResult(collected[0])
+    }
+  }
+
+  async function runOcrOnFile(file: File) {
+    const apiKey = localStorage.getItem('dashscope_key')
+    if (!apiKey) {
+      setStatus('error')
+      setErrorMsg(API_ERR)
+      return
+    }
+    setStatus('analyzing')
+    setProgressText('正在识别题目内容...')
+    try {
+      if (batchMode && onBatchResult) {
+        const results = await analyzeExamImageBatch(file, apiKey)
+        setStatus('idle')
+        setProgressText('')
+        onBatchResult(results, 0)
+      } else {
+        const result = await analyzeExamImage(file, apiKey)
+        setStatus('done')
+        setProgressText('')
+        onResult(result)
+      }
+    } catch (err) {
+      setStatus('error')
+      setProgressText('')
+      setErrorMsg(err instanceof Error ? err.message : '识别失败，请重试')
+    }
   }
 
   async function handleCrop() {
     if (!crop) return
     setStatus('analyzing')
+    setProgressText('正在裁切并识别...')
     try {
-      // 如果图片还没加载完，用 canvas 创建临时图片加载
       let img = imgRef.current
       if (!img || !img.complete) {
         img = await new Promise<HTMLImageElement>((resolve, reject) => {
@@ -71,76 +188,102 @@ export function CameraCapture({ onResult, batchMode, onBatchResult }: {
         })
       }
       const croppedFile = await cropImage(img, crop)
-      if (batchMode && onBatchResult) {
-        const results = await analyzeExamImageBatch(croppedFile, localStorage.getItem('dashscope_key')!)
-        setStatus('idle')
-        onBatchResult(results)
-      } else {
-        const result = await analyzeExamImage(croppedFile, localStorage.getItem('dashscope_key')!)
-        setStatus('done')
-        onResult(result)
-      }
+      await runOcrOnFile(croppedFile)
     } catch (err) {
       setStatus('error')
+      setProgressText('')
       setErrorMsg(err instanceof Error ? err.message : '识别失败，请重试')
     }
   }
 
+  async function handleDirectOcr() {
+    if (!rawFileRef.current) return
+    await runOcrOnFile(rawFileRef.current)
+  }
+
   function reset() {
+    cancelMultiRef.current = true
     if (imgSrc) URL.revokeObjectURL(imgSrc)
-    setStatus('idle'); setErrorMsg(''); setImgSrc(''); setCrop(undefined); imgRef.current = null
+    setStatus('idle')
+    setErrorMsg('')
+    setProgressText('')
+    setImgSrc('')
+    setCrop(undefined)
+    imgRef.current = null
+    rawFileRef.current = null
     if (cameraRef.current) cameraRef.current.value = ''
     if (galleryRef.current) galleryRef.current.value = ''
+    if (multiGalleryRef.current) multiGalleryRef.current.value = ''
   }
 
   return (
-    <div className="space-y-3">
+    <div className="space-y-2.5">
       <input ref={cameraRef} type="file" accept="image/*" capture="environment" onChange={handleFile} className="hidden" />
       <input ref={galleryRef} type="file" accept="image/*" onChange={handleFile} className="hidden" />
+      <input ref={multiGalleryRef} type="file" accept="image/*" multiple onChange={handleMultiFiles} className="hidden" />
 
       {status === 'idle' && (
-        <div className="flex gap-2">
-          <button onClick={() => handlePick(cameraRef)}
-            className="flex-1 py-2.5 rounded-lg bg-ink hover:bg-ink/90 active:scale-[0.98] text-paper text-xs font-semibold flex items-center justify-center gap-2 transition-all">
-            <Camera size={16} /> 拍照识题
-          </button>
-          <button onClick={() => handlePick(galleryRef)}
-            className="flex-1 py-2.5 rounded-lg border border-ink bg-paper-card hover:bg-paper-deep active:scale-[0.98] text-ink text-xs font-semibold flex items-center justify-center gap-2 transition-all">
-            <Image size={16} /> 从相册选图
-          </button>
+        <div className="space-y-2">
+          <div className="flex gap-2">
+            <button onClick={() => handlePick(cameraRef)}
+              className="flex-1 py-2.5 rounded-lg bg-ink hover:bg-ink/90 active:scale-[0.98] text-paper text-xs font-semibold flex items-center justify-center gap-1.5 transition-all">
+              <Camera size={15} /> 拍照
+            </button>
+            <button onClick={() => handlePick(galleryRef)}
+              className="flex-1 py-2.5 rounded-lg border border-ink bg-paper-card hover:bg-paper-deep active:scale-[0.98] text-ink text-xs font-semibold flex items-center justify-center gap-1.5 transition-all">
+              <Image size={15} /> 相册单图
+            </button>
+            {onBatchResult && (
+              <button onClick={() => handlePick(multiGalleryRef)}
+                className="flex-1 py-2.5 rounded-lg border border-indigoSeal bg-indigoSeal/10 hover:bg-indigoSeal/15 active:scale-[0.98] text-indigoSeal text-xs font-semibold flex items-center justify-center gap-1.5 transition-all">
+                <Images size={15} /> 多图连选
+              </button>
+            )}
+          </div>
+          <p className="text-[11px] text-ink-faint text-center">
+            平板截图推荐「多图连选」免裁切批量识别 · 也支持直接粘贴截图（Cmd+V）
+          </p>
         </div>
       )}
 
       {status === 'crop' && imgSrc && (
         <div className="bg-paper-card rounded-lg border border-rule overflow-hidden animate-fade-in">
-          <div className="bg-paper-deep px-3 py-2 flex items-center gap-2 border-b border-rule">
-            <Crop size={14} className="text-indigoSeal" />
-            <span className="text-xs text-ink font-medium">拖动边框裁切题目区域</span>
+          <div className="bg-paper-deep px-3 py-2 flex items-center justify-between gap-2 border-b border-rule">
+            <span className="flex items-center gap-1.5 text-xs text-ink font-medium">
+              <Crop size={14} className="text-indigoSeal" /> 拖动边框裁切，或直接原图识别
+            </span>
+            <button onClick={reset} className="text-xs text-ink-faint hover:text-ink">重选</button>
           </div>
           <ReactCrop crop={crop} onChange={c => setCrop(c)} aspect={undefined} minWidth={40} minHeight={30} keepSelection>
             <img ref={imgRef} src={imgSrc} alt="" className="max-h-72 w-full object-contain bg-paper-deep" />
           </ReactCrop>
           <div className="p-3 flex gap-2 border-t border-rule">
-            <button onClick={reset} className="flex-1 py-2 rounded-lg border border-rule bg-paper text-xs font-medium text-ink-muted">重新选择</button>
+            <button onClick={handleDirectOcr}
+              className="flex-1 py-2 rounded-lg border border-indigoSeal bg-indigoSeal/10 text-indigoSeal text-xs font-semibold flex items-center justify-center gap-1 active:scale-[0.98] transition-all">
+              <Zap size={13} /> 免裁切直识
+            </button>
             <button onClick={handleCrop}
               className="flex-1 py-2 rounded-lg bg-ink text-paper text-xs font-semibold active:scale-[0.98] transition-all">
-              确认识别
+              裁切后识别
             </button>
           </div>
         </div>
       )}
 
       {status === 'analyzing' && (
-        <div className="py-4 rounded-lg bg-paper-card border border-rule text-center animate-fade-in">
-          <RefreshCw size={20} className="text-indigoSeal mx-auto animate-spin mb-2" />
-          <p className="text-xs text-ink font-medium">正在识别题目内容...</p>
+        <div className="py-4 px-3 rounded-lg bg-paper-card border border-rule text-center animate-fade-in space-y-2">
+          <RefreshCw size={20} className="text-indigoSeal mx-auto animate-spin" />
+          <p className="text-xs text-ink font-medium tabular">{progressText || '正在识别题目内容...'}</p>
+          {progressText.includes('/') && (
+            <button onClick={reset} className="text-[11px] text-vermilion underline">停止剩余识别</button>
+          )}
         </div>
       )}
 
       {status === 'done' && (
         <div className="py-3 rounded-lg bg-pine/10 border border-pine/30 text-center animate-fade-in">
           <p className="text-xs text-pine font-semibold">识别完成，表单已自动填写</p>
-          <button onClick={reset} className="text-[11px] text-indigoSeal mt-1.5 underline">重新拍照</button>
+          <button onClick={reset} className="text-[11px] text-indigoSeal mt-1.5 underline">继续拍下一张</button>
         </div>
       )}
 

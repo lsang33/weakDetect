@@ -31,6 +31,24 @@ function mapModule(ocrModule: string): ExamModule {
   return ExamModule.JUDGMENT
 }
 
+/** 从资料分析题干中提取前置材料（截去末尾小题与选项） */
+function extractMaterialPrefix(stem: string): string {
+  const lines = stem.split('\n')
+  // 找到第一个选项行（A. / A、 / (A)）
+  const optIdx = lines.findIndex(l => /^\s*(\(?A[.)、）])/.test(l))
+  if (optIdx <= 1) return stem.trim()
+  // 选项前一行或前两行通常是小题提问，向前跳过空行与紧邻的小题句
+  let cut = optIdx - 1
+  while (cut > 0 && lines[cut].trim() === '') cut--
+  // 跳过小题本身（非表格行、非材料开头，且带问号或题号）
+  if (cut > 0 && !lines[cut].trim().startsWith('|')) {
+    cut--
+    while (cut > 0 && lines[cut].trim() === '') cut--
+  }
+  const kept = lines.slice(0, cut + 1).join('\n').trim()
+  return kept.length >= 20 ? kept : stem.trim()
+}
+
 /** 把 OCR 返回的难度映射到 1-5 */
 function mapDifficulty(d: unknown): Difficulty {
   const n = Number(d)
@@ -101,10 +119,36 @@ export function MistakeLogPage() {
   const [diagnosing, setDiagnosing] = useState(false)
   const [batchMode, setBatchMode] = useState(false)
   const [batchResults, setBatchResults] = useState<OcrResult[] | null>(null)
+  const [batchFailedCount, setBatchFailedCount] = useState(0)
+  const [pastedFile, setPastedFile] = useState<File | null>(null)
+  const [retainToast, setRetainToast] = useState('')
+  const retainedMaterialRef = useRef<string | null>(null)
   const [diagError, setDiagError] = useState('')
   // 调试日志
   const [debugLogs, setDebugLogs] = useState<{ time: string; msg: string; type: 'info' | 'error' | 'success' }[]>([])
   const [showDebug, setShowDebug] = useState(false)
+
+  // 全局监听剪贴板粘贴图片（不影响正常文本粘贴）
+  useEffect(() => {
+    function onPaste(e: ClipboardEvent) {
+      const items = e.clipboardData?.items
+      if (!items) return
+      for (const item of Array.from(items)) {
+        if (item.type.startsWith('image/')) {
+          const file = item.getAsFile()
+          if (file) {
+            e.preventDefault()
+            setBatchResults(null)
+            setEntryType(EntryType.PHOTO)
+            setPastedFile(file)
+            return
+          }
+        }
+      }
+    }
+    window.addEventListener('paste', onPaste)
+    return () => window.removeEventListener('paste', onPaste)
+  }, [])
 
   function addLog(msg: string, type: 'info' | 'error' | 'success' = 'info') {
     const time = new Date().toLocaleTimeString('zh-CN')
@@ -122,10 +166,17 @@ export function MistakeLogPage() {
   /** OCR 识别完成后自动填表 */
   function handleOcrResult(result: OcrResult) {
     setEntryType(EntryType.PHOTO)
-    setModule(mapModule(result.module))
+    const retained = retainedMaterialRef.current
+    if (retained) {
+      const newStem = (result.questionStem || '').trim()
+      setQuestionStem(newStem && !newStem.includes(retained.slice(0, 20)) ? `${retained}\n\n${newStem}` : (newStem || retained))
+      retainedMaterialRef.current = null
+    } else {
+      setModule(mapModule(result.module))
+      setQuestionStem(result.questionStem || '')
+    }
     setKnowledgePoint(result.knowledgePoint || '')
     setSubCategory(result.subCategory || '')
-    setQuestionStem(result.questionStem || '')
     setCorrectAnswer(result.correctAnswer || '')
     setDifficulty(mapDifficulty(result.difficulty))
     if (result.errorType) {
@@ -140,7 +191,6 @@ export function MistakeLogPage() {
       )
       if (jst) setJudgmentSubType(jst)
     }
-    // 备注不由AI填写
   }
 
   const [showKPSuggestions, setShowKPSuggestions] = useState(false)
@@ -156,7 +206,7 @@ export function MistakeLogPage() {
 
   const isValid = module
 
-  async function handleSubmit() {
+  async function handleSubmit(keepMaterial = false) {
     if (!isValid || !module || !errorType) return
     setSaving(true)
 
@@ -190,7 +240,27 @@ export function MistakeLogPage() {
     }
 
     await create(input)
-    navigate('/', { state: { saved: true } })
+    setSaving(false)
+
+    if (keepMaterial) {
+      const material = extractMaterialPrefix(questionStem)
+      retainedMaterialRef.current = material
+      setQuestionStem(material + '\n\n')
+      setCorrectAnswer('')
+      setMyAnswer('')
+      setKnowledgePoint('')
+      setSubCategory('')
+      setNotes('')
+      setDiagnoses([])
+      setSelectedDiag(0)
+      setDiagError('')
+      setRetainToast('已收录！材料已保留，请继续录入下一道小题')
+      setTimeout(() => setRetainToast(''), 3000)
+      window.scrollTo({ top: 0, behavior: 'smooth' })
+    } else {
+      retainedMaterialRef.current = null
+      navigate('/', { state: { saved: true } })
+    }
   }
 
   return (
@@ -249,11 +319,21 @@ export function MistakeLogPage() {
                 className={cn('px-2.5 py-1 rounded-md text-[11px] border', batchMode ? 'bg-ink text-paper border-ink font-medium' : 'bg-paper-card text-ink-muted border-rule')}>多题模式</button>
               {batchMode && <span className="text-ochre text-[11px]">一次提取图中全部题目</span>}
             </div>
-            <CameraCapture onResult={handleOcrResult} batchMode={batchMode} onBatchResult={setBatchResults} />
+            <CameraCapture
+              onResult={handleOcrResult}
+              batchMode={batchMode}
+              onBatchResult={(res, failed = 0) => { setBatchResults(res); setBatchFailedCount(failed) }}
+              pastedFile={pastedFile}
+              onPastedFileConsumed={() => setPastedFile(null)}
+            />
           </div>
         )}
         {batchResults && (
-          <BatchConfirm results={batchResults} onBack={() => setBatchResults(null)} />
+          <BatchConfirm
+            results={batchResults}
+            failedCount={batchFailedCount}
+            onBack={() => { setBatchResults(null); setBatchFailedCount(0) }}
+          />
         )}
       </div>
 
@@ -683,19 +763,37 @@ export function MistakeLogPage() {
       </div>
 
       {/* 提交按钮 */}
-      <button
-        onClick={handleSubmit}
-        disabled={!isValid || saving}
-        className={cn(
-          'w-full py-3 rounded-lg text-[13px] font-semibold tracking-[0.04em] flex items-center justify-center gap-2 transition-all',
-          isValid && !saving
-            ? 'bg-ink text-paper active:scale-[0.98]'
-            : 'bg-rule text-ink-faint cursor-not-allowed'
+      <div className="space-y-2">
+        <button
+          onClick={() => handleSubmit(false)}
+          disabled={!isValid || saving}
+          className={cn(
+            'w-full py-3 rounded-lg text-[13px] font-semibold tracking-[0.04em] flex items-center justify-center gap-2 transition-all',
+            isValid && !saving
+              ? 'bg-ink text-paper active:scale-[0.98]'
+              : 'bg-rule text-ink-faint cursor-not-allowed'
+          )}
+        >
+          <Save size={16} />
+          {saving ? '保存中...' : '收录' + QUESTION_TYPE_LABELS[questionType]}
+        </button>
+
+        {module === ExamModule.DATA_ANALYSIS && questionStem.trim().length > 0 && (
+          <button
+            onClick={() => handleSubmit(true)}
+            disabled={!isValid || saving}
+            className="w-full py-2.5 rounded-lg border border-indigoSeal bg-indigoSeal/10 text-indigoSeal text-xs font-semibold active:scale-[0.98] transition-all disabled:opacity-40"
+          >
+            保存并保留材料，继续录下一小题
+          </button>
         )}
-      >
-        <Save size={16} />
-        {saving ? '保存中...' : '收录' + QUESTION_TYPE_LABELS[questionType]}
-      </button>
+      </div>
+
+      {retainToast && (
+        <div className="fixed left-1/2 -translate-x-1/2 bottom-20 z-50 bg-ink text-paper px-5 py-2.5 rounded-lg text-xs font-medium shadow-lg animate-fade-in whitespace-nowrap">
+          {retainToast}
+        </div>
+      )}
     </div>
   )
 }

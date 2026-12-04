@@ -11,7 +11,7 @@ import type { CreateMistakeInput } from '../models/mistake'
 
 const ALL_MODULES = Object.values(ExamModule) as ExamModule[]
 
-export function BatchConfirm({ results, onBack }: { results: OcrResult[]; onBack: () => void }) {
+export function BatchConfirm({ results, failedCount = 0, onBack }: { results: OcrResult[]; failedCount?: number; onBack: () => void }) {
   const { create } = useMistakeActions()
   const [saving, setSaving] = useState(false)
   const [saveDone, setSaveDone] = useState(false)
@@ -105,7 +105,9 @@ export function BatchConfirm({ results, onBack }: { results: OcrResult[]; onBack
         <button onClick={onBack} className="flex items-center gap-1 text-xs text-ink-muted hover:text-ink">
           <ArrowLeft size={15} /> 返回
         </button>
-        <span className="text-xs text-ink-muted tabular">识别到 {results.length} 道题</span>
+        <span className="text-xs text-ink-muted tabular">
+          识别成功 {results.length} 题{failedCount > 0 ? <span className="text-vermilion ml-1">（{failedCount} 张失败已跳过）</span> : ''}
+        </span>
       </div>
 
       {/* 批量操作 */}
@@ -138,10 +140,32 @@ export function BatchConfirm({ results, onBack }: { results: OcrResult[]; onBack
                 {MODULE_LABELS[mapModule(q.module)]}
               </span>
               <p className="text-xs text-ink truncate flex-1">{q.knowledgePoint || q.questionStem?.slice(0, 30)}</p>
-              {q.needDiag && <span className="text-[10px] text-indigoSeal shrink-0">需诊断</span>}
+              {q.correctAnswer && (
+                <span className="text-[10px] font-bold text-pine shrink-0">答:{q.correctAnswer}</span>
+              )}
               <button onClick={() => toggleExpand(i)} className="shrink-0 text-ink-faint">
                 {q.expanded ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
               </button>
+            </div>
+
+            {/* 快捷选「我的答案」行（免展开快速点选） */}
+            <div className="flex items-center gap-1.5 mt-1.5 pl-6">
+              <span className="text-[10px] text-ink-faint shrink-0">我选:</span>
+              {['A', 'B', 'C', 'D'].map(ch => (
+                <button
+                  key={ch}
+                  onClick={() => updateField(i, 'myAnswer', q.myAnswer === ch ? '' : ch)}
+                  className={cn(
+                    'w-6 h-5 rounded text-[10px] font-semibold border transition-colors',
+                    q.myAnswer === ch
+                      ? 'bg-vermilion text-paper border-vermilion'
+                      : 'bg-paper-card text-ink-muted border-rule'
+                  )}
+                >
+                  {ch}
+                </button>
+              ))}
+              {q.needDiag && <span className="text-[10px] text-indigoSeal ml-auto">需诊断</span>}
             </div>
 
             {/* 展开编辑区 */}

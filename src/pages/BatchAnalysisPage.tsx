@@ -8,6 +8,7 @@ import { moduleAnalysisRepository } from '../db'
 import { ExamModule, MODULE_LABELS, MODULE_COLORS } from '../lib/constants'
 import { formatDate } from '../lib/dateUtils'
 import { cn } from '../lib/cn'
+import { QuestionStemView } from '../components/QuestionStemView'
 import type { MistakeRecord } from '../models/mistake'
 import type { ModuleAnalysis } from '../models/analytics'
 
@@ -31,7 +32,7 @@ function QuestionPopup({ mistake, onClose }: { mistake: MistakeRecord | null; on
           {mistake.subCategory}
         </p>
         {mistake.questionStem ? (
-          <p className="font-serif-cn text-[14.5px] text-ink whitespace-pre-wrap leading-[1.8] mb-4">{mistake.questionStem}</p>
+          <QuestionStemView stem={mistake.questionStem} compact className="mb-4" />
         ) : (
           <p className="text-xs text-ochre mb-4">该题缺少题目原文</p>
         )}

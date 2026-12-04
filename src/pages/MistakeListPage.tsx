@@ -1,7 +1,7 @@
-import { useState, useMemo } from 'react'
+import { useState, useMemo, useSyncExternalStore } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { useLiveQuery } from 'dexie-react-hooks'
-import { Search, SlidersHorizontal, X, AlertCircle, Star, Download, FileText, ClipboardCopy, Printer } from 'lucide-react'
+import { Search, SlidersHorizontal, X, AlertCircle, Star, Download, FileText, ClipboardCopy, Printer, Sparkles, Square, Loader2 } from 'lucide-react'
 import { useMistakes, useCoverage } from '../hooks/useMistakes'
 import { ExamModule, ErrorType, MODULE_SHORT_LABELS, ERROR_TYPE_SHORT_LABELS, MODULE_COLORS } from '../lib/constants'
 import { formatDate } from '../lib/dateUtils'
@@ -9,6 +9,7 @@ import { searchMistakes, filterMistakes } from '../services/analyticsService'
 import { cn } from '../lib/cn'
 import { mistakeRepository, practiceRecordRepository } from '../db'
 import { downloadTxt, printPdf, copyText } from '../services/exportService'
+import { batchDiagnosisQueue } from '../services/batchDiagnosisQueue'
 import type { MistakeRecord } from '../models/mistake'
 
 function formatPracticeTime(ms: number): string {
@@ -120,6 +121,12 @@ export function MistakeListPage() {
   const mistakes = useMistakes()
   const coverage = useCoverage()
   const rawPracticeRecords = useLiveQuery(() => practiceRecordRepository.getAll(), [])
+  const diagQueue = useSyncExternalStore(batchDiagnosisQueue.subscribe, batchDiagnosisQueue.getSnapshot)
+
+  const pendingDiagnosis = useMemo(
+    () => mistakes.filter(m => !m.quickDiagnosis && Boolean(m.questionStem?.trim()) && Boolean(m.correctAnswer?.trim())),
+    [mistakes],
+  )
 
   const practiceStats = useMemo(() => {
     const practiceRecords = rawPracticeRecords ?? []
@@ -412,6 +419,66 @@ export function MistakeListPage() {
               </button>
             </div>
           </div>
+        </div>
+      )}
+
+      {/* 后台批量 AI 诊断栏 */}
+      {(diagQueue.running || diagQueue.completed > 0 || diagQueue.error || pendingDiagnosis.length > 0) && (
+        <div className="bg-paper-card border border-rule rounded-lg px-3.5 py-2.5 space-y-2 animate-fade-in">
+          {diagQueue.running ? (
+            <>
+              <div className="flex items-center justify-between gap-2 text-xs">
+                <div className="flex items-center gap-2 min-w-0">
+                  <Loader2 size={14} className="text-indigoSeal animate-spin shrink-0" />
+                  <span className="text-ink font-medium truncate tabular">
+                    后台诊断中 {diagQueue.completed}/{diagQueue.total}
+                    {diagQueue.currentLabel ? ` · ${diagQueue.currentLabel}` : ''}
+                  </span>
+                </div>
+                <button
+                  onClick={() => batchDiagnosisQueue.stop()}
+                  className="inline-flex items-center gap-1 px-2 py-1 rounded border border-vermilion/40 text-vermilion text-[11px] font-medium shrink-0"
+                >
+                  <Square size={10} fill="currentColor" /> 停止
+                </button>
+              </div>
+              <div className="h-[2px] bg-rule overflow-hidden">
+                <div
+                  className="h-full bg-indigoSeal transition-all duration-300"
+                  style={{ width: `${Math.round((diagQueue.completed / Math.max(diagQueue.total, 1)) * 100)}%` }}
+                />
+              </div>
+              <p className="text-[10px] text-ink-faint">切去刷题或看其他页面不影响后台继续诊断</p>
+            </>
+          ) : diagQueue.error ? (
+            <div className="flex items-center justify-between gap-2 text-xs">
+              <span className="text-vermilion">{diagQueue.error}</span>
+              <button onClick={() => batchDiagnosisQueue.dismiss()} className="text-ink-faint hover:text-ink shrink-0">
+                <X size={14} />
+              </button>
+            </div>
+          ) : diagQueue.completed > 0 ? (
+            <div className="flex items-center justify-between gap-2 text-xs tabular">
+              <span className="text-pine font-medium">
+                批量诊断结束：成功 {diagQueue.succeeded} 题{diagQueue.failed > 0 ? `，失败 ${diagQueue.failed} 题` : ''}
+              </span>
+              <button onClick={() => batchDiagnosisQueue.dismiss()} className="text-ink-faint hover:text-ink shrink-0">
+                <X size={14} />
+              </button>
+            </div>
+          ) : (
+            <div className="flex items-center justify-between gap-2 text-xs">
+              <span className="text-ink-muted tabular">
+                有 <strong className="text-ink">{pendingDiagnosis.length}</strong> 道题待 AI 诊断
+              </span>
+              <button
+                onClick={() => batchDiagnosisQueue.start(pendingDiagnosis)}
+                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-indigoSeal text-paper text-[11px] font-semibold active:scale-[0.98] transition-transform shrink-0"
+              >
+                <Sparkles size={12} /> 后台一键诊断
+              </button>
+            </div>
+          )}
         </div>
       )}
 

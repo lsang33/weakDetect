@@ -12,6 +12,7 @@ import { ExamModule, ErrorType, QuestionType, EntryType } from '../models/exam'
 import type { ImprovementResult } from '../models/exam'
 import type { ImprovementAttempt, UpdateMistakeInput, QuickDiagnosis } from '../models/mistake'
 import { CameraCapture } from '../components/CameraCapture'
+import { QuestionStemView } from '../components/QuestionStemView'
 import type { OcrResult } from '../services/ocrService'
 import { diagnoseMistake as qwenDiagnose, diagnoseMistakeStep1b as qwenDiagnoseStep1b, type DiagnosisResult } from '../services/diagnoseService'
 import { deepseekDiagnose, deepseekDiagnoseStep1b, getDsModelName } from '../services/deepseekService'
@@ -413,8 +414,12 @@ export function MistakeDetailPage() {
               placeholder="点击输入题目原文..."
               className="w-full px-3 py-2.5 rounded-lg border border-rule text-sm text-ink focus:outline-none focus:border-ink bg-paper-card resize-none overflow-hidden font-serif-cn leading-[1.8]" />
           ) : (
-            <p className="font-serif-cn text-[15px] text-ink whitespace-pre-wrap leading-[1.85] cursor-pointer hover:bg-paper-deep/50 rounded-md p-1.5 -m-1.5 transition-colors"
-              onClick={() => setEditingStem(true)}>{localStem}</p>
+            <div
+              className="cursor-pointer hover:bg-paper-deep/50 rounded-md p-1.5 -m-1.5 transition-colors"
+              onClick={() => setEditingStem(true)}
+            >
+              <QuestionStemView stem={localStem} />
+            </div>
           )}
         </div>
         <div className="grid grid-cols-2 gap-3">

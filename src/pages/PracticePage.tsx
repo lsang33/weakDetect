@@ -1,11 +1,12 @@
 import { useState, useMemo, useRef, useEffect, useCallback } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { useLiveQuery } from 'dexie-react-hooks'
-import { Play, CheckCircle2, XCircle, Star, ChevronRight, ChevronDown, Clock, Target, History, X, ArrowLeft, Pen } from 'lucide-react'
+import { Play, CheckCircle2, XCircle, Star, ChevronRight, ChevronDown, Clock, Target, History, X, ArrowLeft, Pen, Undo2, Eraser } from 'lucide-react'
 import { useMistakes } from '../hooks/useMistakes'
 import { mistakeRepository, practiceRecordRepository } from '../db'
 import { MODULE_LABELS, MODULE_COLORS } from '../lib/constants'
 import { cn } from '../lib/cn'
+import { QuestionStemView } from '../components/QuestionStemView'
 import { ExamModule } from '../models/exam'
 import type { MistakeRecord } from '../models/mistake'
 
@@ -136,92 +137,146 @@ export function PracticePage() {
   const [questions, setQuestions] = useState<MistakeRecord[]>(() => initialCache?.questions ?? [])
   const [currentIdx, setCurrentIdx] = useState(0)
 
-  // === 手写模式 ===
+  // === 手写模式（矢量归一化笔画：支持撤销、清空与平板横竖屏缩放重绘） ===
   const [handwriting, setHandwriting] = useState(false)
   const [doodledIndices, setDoodledIndices] = useState<Set<number>>(() => new Set())
-  const handwritingCache = useRef<Map<number, ImageData>>(new Map())
+  const strokesByIdxRef = useRef<Map<number, { x: number; y: number }[][]>>(new Map())
+  const activeStrokeRef = useRef<{ x: number; y: number }[] | null>(null)
   const canvasRef = useRef<HTMLCanvasElement | null>(null)
   const canvasContainerRef = useRef<HTMLDivElement | null>(null)
   const isDrawing = useRef(false)
-  const prevIdxRef = useRef(currentIdx)
 
-  function initCanvas(forIdx: number) {
+  const syncDoodleFlag = useCallback((forIdx: number) => {
+    const hasStrokes = (strokesByIdxRef.current.get(forIdx)?.length ?? 0) > 0
+    setDoodledIndices(prev => {
+      if (prev.has(forIdx) === hasStrokes) return prev
+      const next = new Set(prev)
+      if (hasStrokes) next.add(forIdx)
+      else next.delete(forIdx)
+      return next
+    })
+  }, [])
+
+  const redrawCanvas = useCallback((forIdx: number) => {
     const canvas = canvasRef.current
     const container = canvasContainerRef.current
     if (!canvas || !container) return
-    canvas.width = container.clientWidth
-    canvas.height = container.clientHeight
+    const width = container.clientWidth
+    const height = container.clientHeight
+    if (width <= 0 || height <= 0) return
+
+    const dpr = Math.min(window.devicePixelRatio || 1, 2)
+    canvas.width = Math.round(width * dpr)
+    canvas.height = Math.round(height * dpr)
+    canvas.style.width = `${width}px`
+    canvas.style.height = `${height}px`
+
     const ctx = canvas.getContext('2d')
     if (!ctx) return
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
+    ctx.clearRect(0, 0, width, height)
     ctx.strokeStyle = '#C93B2B'
-    ctx.lineWidth = 2
+    ctx.lineWidth = 2.2
     ctx.lineCap = 'round'
     ctx.lineJoin = 'round'
-    const cached = handwritingCache.current.get(forIdx)
-    if (cached) ctx.putImageData(cached, 0, 0)
-  }
 
-  function saveCanvas(forIdx: number) {
-    const canvas = canvasRef.current
-    if (!canvas) return
-    const ctx = canvas.getContext('2d')
-    if (!ctx) return
-    handwritingCache.current.set(forIdx, ctx.getImageData(0, 0, canvas.width, canvas.height))
-    setDoodledIndices(prev => {
-      if (prev.has(forIdx)) return prev
-      const next = new Set(prev)
-      next.add(forIdx)
-      return next
-    })
-  }
+    const strokes = strokesByIdxRef.current.get(forIdx) || []
+    for (const stroke of strokes) {
+      if (stroke.length === 0) continue
+      ctx.beginPath()
+      ctx.moveTo(stroke[0].x * width, stroke[0].y * height)
+      if (stroke.length === 1) {
+        ctx.lineTo(stroke[0].x * width + 0.5, stroke[0].y * height + 0.5)
+      } else {
+        for (let i = 1; i < stroke.length; i++) {
+          ctx.lineTo(stroke[i].x * width, stroke[i].y * height)
+        }
+      }
+      ctx.stroke()
+    }
+  }, [])
 
-  function handlePointerDown(e: React.PointerEvent) {
+  function handlePointerDown(e: React.PointerEvent<HTMLCanvasElement>) {
     if (!handwriting) return
-    isDrawing.current = true
     const canvas = canvasRef.current
     if (!canvas) return
+    e.currentTarget.setPointerCapture(e.pointerId)
+    isDrawing.current = true
+    const rect = canvas.getBoundingClientRect()
+    const px = e.clientX - rect.left
+    const py = e.clientY - rect.top
+    const normPt = { x: px / Math.max(rect.width, 1), y: py / Math.max(rect.height, 1) }
+
+    const list = strokesByIdxRef.current.get(currentIdx) ?? []
+    const stroke = [normPt]
+    list.push(stroke)
+    strokesByIdxRef.current.set(currentIdx, list)
+    activeStrokeRef.current = stroke
+    syncDoodleFlag(currentIdx)
+
     const ctx = canvas.getContext('2d')
     if (!ctx) return
-    const rect = canvas.getBoundingClientRect()
     ctx.beginPath()
-    ctx.moveTo(e.clientX - rect.left, e.clientY - rect.top)
+    ctx.moveTo(px, py)
   }
 
-  function handlePointerMove(e: React.PointerEvent) {
-    if (!handwriting || !isDrawing.current) return
+  function handlePointerMove(e: React.PointerEvent<HTMLCanvasElement>) {
+    if (!handwriting || !isDrawing.current || !activeStrokeRef.current) return
     const canvas = canvasRef.current
     if (!canvas) return
+    const rect = canvas.getBoundingClientRect()
+    const px = e.clientX - rect.left
+    const py = e.clientY - rect.top
+    activeStrokeRef.current.push({ x: px / Math.max(rect.width, 1), y: py / Math.max(rect.height, 1) })
+
     const ctx = canvas.getContext('2d')
     if (!ctx) return
-    const rect = canvas.getBoundingClientRect()
-    ctx.lineTo(e.clientX - rect.left, e.clientY - rect.top)
+    ctx.lineTo(px, py)
     ctx.stroke()
   }
 
   function handlePointerUp() {
     isDrawing.current = false
+    activeStrokeRef.current = null
+  }
+
+  function undoStroke() {
+    const list = strokesByIdxRef.current.get(currentIdx)
+    if (!list || list.length === 0) return
+    list.pop()
+    if (list.length === 0) strokesByIdxRef.current.delete(currentIdx)
+    syncDoodleFlag(currentIdx)
+    redrawCanvas(currentIdx)
+  }
+
+  function clearCurrentCanvas() {
+    strokesByIdxRef.current.delete(currentIdx)
+    syncDoodleFlag(currentIdx)
+    redrawCanvas(currentIdx)
   }
 
   useEffect(() => {
-    if (handwriting && prevIdxRef.current !== currentIdx) {
-      saveCanvas(prevIdxRef.current)
-      requestAnimationFrame(() => initCanvas(currentIdx))
+    if (!handwriting) return
+    const frame = requestAnimationFrame(() => redrawCanvas(currentIdx))
+    const container = canvasContainerRef.current
+    if (!container || typeof ResizeObserver === 'undefined') {
+      return () => cancelAnimationFrame(frame)
     }
-    prevIdxRef.current = currentIdx
-  }, [currentIdx, handwriting])
+    const ro = new ResizeObserver(() => redrawCanvas(currentIdx))
+    ro.observe(container)
+    return () => {
+      cancelAnimationFrame(frame)
+      ro.disconnect()
+    }
+  }, [currentIdx, handwriting, redrawCanvas])
 
   function toggleHandwriting() {
-    if (handwriting) {
-      saveCanvas(currentIdx)
-      setHandwriting(false)
-    } else {
-      setHandwriting(true)
-      requestAnimationFrame(() => initCanvas(currentIdx))
-    }
+    setHandwriting(prev => !prev)
   }
 
   function clearPractice() {
-    handwritingCache.current.clear()
+    strokesByIdxRef.current.clear()
+    activeStrokeRef.current = null
     setDoodledIndices(new Set())
     setHandwriting(false)
     setPhase('select')
@@ -781,7 +836,27 @@ export function PracticePage() {
                 <span className="text-vermilion text-[10px] border border-vermilion/40 px-1.5 py-0.5 rounded">有批注</span>
               )}
             </div>
-            <div className="flex items-center gap-2.5">
+            <div className="flex items-center gap-1.5">
+              {handwriting && (
+                <>
+                  <button
+                    onClick={undoStroke}
+                    disabled={!doodledIndices.has(currentIdx)}
+                    aria-label="撤销上一笔"
+                    className="inline-flex items-center gap-1 px-2 py-1 rounded text-[11px] font-medium border border-rule bg-paper-card text-ink-muted hover:text-ink disabled:opacity-35"
+                  >
+                    <Undo2 size={11} /> 撤销
+                  </button>
+                  <button
+                    onClick={clearCurrentCanvas}
+                    disabled={!doodledIndices.has(currentIdx)}
+                    aria-label="清空画板"
+                    className="inline-flex items-center gap-1 px-2 py-1 rounded text-[11px] font-medium border border-rule bg-paper-card text-ink-muted hover:text-vermilion disabled:opacity-35"
+                  >
+                    <Eraser size={11} /> 清空
+                  </button>
+                </>
+              )}
               <button
                 onClick={toggleHandwriting}
                 className={cn(
@@ -791,9 +866,9 @@ export function PracticePage() {
                     : 'bg-paper-card text-vermilion border-vermilion/40 hover:bg-vermilion/5'
                 )}
               >
-                <Pen size={11} /> {handwriting ? '结束批注' : '批注'}
+                <Pen size={11} /> {handwriting ? '结束' : '批注'}
               </button>
-              <span className="font-serif-cn tabular text-sm font-bold text-ink">
+              <span className="font-serif-cn tabular text-sm font-bold text-ink ml-1">
                 {String(currentIdx + 1).padStart(2, '0')} <span className="text-ink-faint font-normal">/ {String(questions.length).padStart(2, '0')}</span>
               </span>
             </div>
@@ -809,9 +884,7 @@ export function PracticePage() {
           className={cn('relative rounded-lg', handwriting ? 'overflow-hidden bg-paper-card/70 p-3 border border-vermilion/30' : '')}
         >
           <div className={cn(handwriting && 'pointer-events-none select-none')}>
-            <p className="font-serif-cn text-[15.5px] text-ink leading-[1.85] whitespace-pre-wrap mb-5 tracking-[0.01em]">
-              {q.questionStem}
-            </p>
+            {q.questionStem && <QuestionStemView stem={q.questionStem} className="mb-5" />}
 
             {/* 印刷横格选项 */}
             <div className="border-t border-rule divide-y divide-rule">
@@ -1124,7 +1197,7 @@ export function PracticePage() {
                   {/* 展开内容 */}
                   {isExpanded && (
                     <div className="mt-2.5 pl-3.5 border-l-2 space-y-2.5" style={{ borderColor: r.correct ? '#1F6E52' : '#C93B2B' }}>
-                      <p className="font-serif-cn text-[14px] text-ink leading-[1.8] whitespace-pre-wrap">{q.questionStem}</p>
+                      {q.questionStem && <QuestionStemView stem={q.questionStem} compact />}
                       <div className={cn('text-xs font-semibold tabular', r.correct ? 'text-pine' : 'text-vermilion')}>
                         你的答案：{r.userAnswer || '未作答'} · 正确答案：{q.correctAnswer}
                         {r.timeMs > 0 && <span className="text-ink-faint font-normal ml-2">用时 {formatTimeShort(r.timeMs)}</span>}

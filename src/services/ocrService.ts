@@ -109,8 +109,9 @@ export async function analyzeExamImage(imageFile: File, apiKey: string): Promise
 
 注意：
 - module 必须是六个选项之一，不要加其他文字
-- 如果图片中有打钩、划线等标记，正确答案是标记的选项
-- 如果有"答案：C"等标识，以标识为准
+- 自动忽略图片中的手写草稿、铅笔/圆珠笔圈画、红蓝笔批注和刷题 App 的标红/标绿选项高亮，只还原干净的原始题干与选项
+- 如果图片包含资料分析统计表格，请务必还原为标准 Markdown 表格格式（用 | 分隔列，并包含 |---|---| 表头分隔线），确保数字与单位准确无误
+- 如果图片中有打钩、标绿、或"答案：C"等正确答案标识，填入 correctAnswer（单个字母或数值）
 - knowledgePoint 要具体到题型特征，不要笼统
 - 保持题目原文完整，包括选项内容`
 
@@ -150,6 +151,8 @@ export async function analyzeExamImageBatch(imageFile: File, apiKey: string): Pr
 
 注意：
 - module 必须是六个选项之一，不要加其他文字
+- 自动忽略图片中的手写草稿、圈画、批注和刷题 App 的标红/标绿高亮，只还原干净的原始题干与选项
+- 如果包含资料分析统计表格，请还原为标准 Markdown 表格格式（用 | 分隔列并含 |---|---| 分隔线），确保数据准确
 - 尽可能识别图片中所有题目，按顺序排列
 - 如果某道题不完整或无法识别，跳过它
 - 如果图片中只有一道题，仍然返回数组格式 [{...}]
@@ -162,13 +165,16 @@ export async function analyzeExamImageBatch(imageFile: File, apiKey: string): Pr
   return results
 }
 
-/** 修复选项换行：确保每个 A. B. C. D. 前有换行 */
+/** 修复选项换行：确保每个 A. B. C. D. 前有换行（跳过 Markdown 表格行） */
 function formatQuestionStem(stem: string): string {
-  // 中文顿号选项：A、B、C、D
-  let fixed = stem.replace(/([^、\n])([A-E]、)/g, '$1\n$2')
-  // 英文点号选项：A. B. C. D.
-  fixed = fixed.replace(/([^.\n])([A-E]\.)\s*/g, '$1\n$2')
-  // 括号选项：(A) (B) (C) (D)
-  fixed = fixed.replace(/([^)\n])(\([A-E]\))/g, '$1\n$2')
-  return fixed
+  return stem
+    .split('\n')
+    .map(line => {
+      if (line.trim().startsWith('|')) return line
+      let fixed = line.replace(/([^、\n])([A-E]、)/g, '$1\n$2')
+      fixed = fixed.replace(/([^.\n])([A-E]\.)\s*/g, '$1\n$2')
+      fixed = fixed.replace(/([^)\n])(\([A-E]\))/g, '$1\n$2')
+      return fixed
+    })
+    .join('\n')
 }

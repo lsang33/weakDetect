@@ -8,13 +8,14 @@ interface PageHeaderProps {
   showSeal?: boolean
   onBack?: () => void
   actions?: ReactNode
+  wide?: boolean
   className?: string
 }
 
-export function PageHeader({ title, subtitle, showSeal, onBack, actions, className }: PageHeaderProps) {
+export function PageHeader({ title, subtitle, showSeal, onBack, actions, wide, className }: PageHeaderProps) {
   return (
     <header className={cn('sticky top-0 z-30 bg-paper/90 backdrop-blur-md border-b border-rule px-4 py-3 safe-area-top', className)}>
-      <div className="flex items-center justify-between max-w-lg mx-auto gap-2">
+      <div className={cn('flex items-center justify-between mx-auto gap-2', wide ? 'max-w-lg md:max-w-2xl' : 'max-w-lg')}>
         <div className="flex items-center gap-2.5 flex-1 min-w-0">
           {onBack && (
             <button
