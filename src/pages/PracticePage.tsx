@@ -1,3 +1,6 @@
+import { OriginalImage } from '../components/OriginalImage'
+import { answerOptions, dailyReview, grade, historyQuestions, isAligned, normalizeAnswer } from '../services/practice'
+import type { PracticeResult } from '../models/analytics'
 import { useState, useMemo, useRef, useEffect, useCallback } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { useLiveQuery } from 'dexie-react-hooks'
@@ -12,10 +15,11 @@ import type { MistakeRecord } from '../models/mistake'
 
 type Phase = 'select' | 'practice' | 'result' | 'review'
 
-/** 回顾页缓存——挂在 window 下，确保任何情况下都不丢失 */
+/** 页面内跳转时一次性恢复，刷新会清除缓存 */
 type ReviewCache = {
-  questions: MistakeRecord[]
-  results: { userAnswer: string; correct: boolean; timeMs: number }[]
+  questions: (MistakeRecord | undefined)[]
+  mode: 'practice' | 'exam'
+  results: PracticeResult[]
   expandedSet: number[]
   reviewFilter: 'all' | 'wrong'
   timestamp: number
@@ -42,7 +46,6 @@ function clearReviewCache() {
 }
 
 const ALL_MODULES = Object.values(ExamModule) as ExamModule[]
-const LETTERS = ['A', 'B', 'C', 'D', 'E']
 
 // Fisher-Yates shuffle
 function shuffle<T>(arr: T[]): T[] {
@@ -84,7 +87,7 @@ function filterPracticeMistakes(
   },
 ): MistakeRecord[] {
   return mistakes.filter(m => {
-    if (!m.questionStem || !m.correctAnswer) return false
+    if (!m.questionStem?.trim() || !m.correctAnswer?.trim()) return false
     if (filters.module && m.module !== filters.module) return false
     if (filters.questionType === 'mistake' && m.questionType !== 'mistake') return false
     if (filters.questionType === 'doubtful' && m.questionType !== 'doubtful') return false
@@ -114,7 +117,9 @@ export function PracticePage() {
 
   // === 练习记录 ===
   const records = useLiveQuery(() => practiceRecordRepository.getAll(), []) ?? []
-  const [savedRecordId, setSavedRecordId] = useState<string | null>(null)
+  const roundId = useRef('')
+  const [writeError, setWriteError] = useState('')
+  const [saving, setSaving] = useState(false)
   const savingRecordRef = useRef(false)
 
   // 初始化时检测回顾页缓存，避免在 useEffect 内同步 setState
@@ -122,7 +127,7 @@ export function PracticePage() {
 
   // === 阶段状态 ===
   const [phase, setPhase] = useState<Phase>(() => (initialCache ? 'review' : 'select'))
-  const [mode, setMode] = useState<'practice' | 'exam'>('practice')
+  const [mode, setMode] = useState<'practice' | 'exam'>(initialCache?.mode ?? 'practice')
 
   // === 筛选状态 ===
   const [moduleFilter, setModuleFilter] = useState('')
@@ -134,7 +139,7 @@ export function PracticePage() {
   const [prioritizeUnpracticed, setPrioritizeUnpracticed] = useState(false)
 
   // === 练习状态 ===
-  const [questions, setQuestions] = useState<MistakeRecord[]>(() => initialCache?.questions ?? [])
+  const [questions, setQuestions] = useState<(MistakeRecord | undefined)[]>(() => initialCache?.questions ?? [])
   const [currentIdx, setCurrentIdx] = useState(0)
 
   // === 手写模式（矢量归一化笔画：支持撤销、清空与平板横竖屏缩放重绘） ===
@@ -275,6 +280,9 @@ export function PracticePage() {
   }
 
   function clearPractice() {
+    setWriteError('')
+    setConfirmType(null)
+    isDrawing.current = false
     strokesByIdxRef.current.clear()
     activeStrokeRef.current = null
     setDoodledIndices(new Set())
@@ -284,10 +292,14 @@ export function PracticePage() {
     setResults([])
   }
 
-  const [selectedAnswer, setSelectedAnswer] = useState('')
-  const [showFeedback, setShowFeedback] = useState(false)
-  const [examAnswers, setExamAnswers] = useState<Record<number, string>>({})
-  const [results, setResults] = useState<{ userAnswer: string; correct: boolean; timeMs: number }[]>(() => initialCache?.results ?? [])
+  const [answers, setAnswers] = useState<Record<number, string>>({})
+  const [results, setResults] = useState<PracticeResult[]>(() => initialCache?.results ?? [])
+  const showFeedback = mode === 'practice' && Boolean(results[currentIdx])
+  const selectedAnswer = answers[currentIdx] ?? ''
+  const answeredCount = Object.values(answers).filter(value => value.trim()).length
+  function setSelectedAnswer(value: string) {
+    setAnswers(prev => ({ ...prev, [currentIdx]: value }))
+  }
 
   // === 计时 ===
   const questionStartRef = useRef(0)
@@ -300,67 +312,31 @@ export function PracticePage() {
   const [reviewFilter, setReviewFilter] = useState<'all' | 'wrong'>(() => initialCache?.reviewFilter ?? 'all')
   const [expandedSet, setExpandedSet] = useState<Set<number>>(() => new Set(initialCache?.expandedSet ?? []))
 
-  // === 本地收藏状态 ===
-  // 用 useMemo 而非 useState+useEffect，避免 setStarredSet 触发 allMistakes
-  // 重新渲染 → 新数组引用 → effect 再触发 → 无限循环
-  const [optimisticStars, setOptimisticStars] = useState<Set<string>>(new Set())
-  const baseStarredSet = useMemo(() => {
-    const s = new Set<string>()
-    for (const m of allMistakes) {
-      if (m.starred) s.add(m.id)
-    }
-    return s
-  }, [allMistakes])
-  const starredSet = useMemo(() => {
-    const combined = new Set(baseStarredSet)
-    for (const id of optimisticStars) {
-      if (combined.has(id)) combined.delete(id)
-      else combined.add(id)
-    }
-    return combined
-  }, [baseStarredSet, optimisticStars])
-
   // 每题开始时重置计时器
   useEffect(() => {
     questionStartRef.current = Date.now()
   }, [currentIdx, phase])
 
   // === 筛选结果 ===
-  const filtered = useMemo(() => filterPracticeMistakes(allMistakes, {
-    module: moduleFilter,
+  const candidates = useMemo(() => filterPracticeMistakes(allMistakes, {
+    module: '',
     questionType,
     dateRange,
     includeMastered,
     starredOnly,
-  }), [allMistakes, moduleFilter, questionType, dateRange, includeMastered, starredOnly])
+  }), [allMistakes, questionType, dateRange, includeMastered, starredOnly])
+  const filtered = moduleFilter ? candidates.filter(q => q.module === moduleFilter) : candidates
+  const plan = phase === 'select' ? dailyReview(allMistakes) : null
 
   const moduleCounts = useMemo(() => {
     const counts: Record<string, number> = {}
-    for (const m of filtered) {
+    for (const m of candidates) {
       counts[m.module] = (counts[m.module] || 0) + 1
     }
     return counts
-  }, [filtered])
+  }, [candidates])
 
   const getLatest = useCallback((id: string) => mistakeMap.get(id), [mistakeMap])
-
-  // 进入结果页时自动保存练习记录
-  useEffect(() => {
-    if (phase !== 'result' || questions.length === 0 || results.length === 0) return
-    if (savedRecordId || savingRecordRef.current) return
-    savingRecordRef.current = true
-    const id = crypto.randomUUID()
-    practiceRecordRepository.create({
-      questionIds: questions.map(q => q.id),
-      results,
-      mode,
-      createdAt: new Date(),
-    }).then(() => {
-      setSavedRecordId(id)
-    }).finally(() => {
-      savingRecordRef.current = false
-    })
-  }, [phase, questions, results, mode, savedRecordId])
 
   // 恢复回顾页后清理一次性缓存
   useEffect(() => {
@@ -369,9 +345,12 @@ export function PracticePage() {
 
   // === 处理函数 ===
 
-  function startPractice() {
+  function startPractice(due?: MistakeRecord[]) {
     let pool: MistakeRecord[]
-    if (prioritizeUnpracticed) {
+    if (due) {
+      pool = due
+      setMode('practice')
+    } else if (prioritizeUnpracticed) {
       const unpracticed = filtered.filter(m => !m.reviewCount)
       const practiced = filtered.filter(m => m.reviewCount)
       pool = [...shuffle(unpracticed), ...shuffle(practiced)].slice(0, maxQuestions)
@@ -381,126 +360,85 @@ export function PracticePage() {
     if (pool.length === 0) return
     setQuestions(pool)
     setCurrentIdx(0)
-    setSelectedAnswer('')
-    setShowFeedback(false)
-    setExamAnswers({})
+    roundId.current = crypto.randomUUID()
+    setWriteError('')
+    setAnswers({})
     setResults([])
-    setSavedRecordId(null)
     timingsRef.current = new Map()
     questionStartRef.current = Date.now()
     setConfirmType(null)
     setPhase('practice')
   }
 
+  async function persist(next: PracticeResult[]) {
+    if (savingRecordRef.current) return false
+    savingRecordRef.current = true
+    setSaving(true)
+    setWriteError('')
+    try {
+      await practiceRecordRepository.save({
+        id: roundId.current, mode, createdAt: new Date(), plannedCount: questions.length,
+        questionIds: next.map(r => r.questionId!), results: next,
+      })
+      setResults(next)
+      return true
+    } catch {
+      setConfirmType(null)
+      setWriteError('未能保存练习，请检查可用存储后重试。')
+      return false
+    } finally {
+      savingRecordRef.current = false
+      setSaving(false)
+    }
+  }
+
   async function submitAnswer() {
-    if (!selectedAnswer || !questions[currentIdx]) return
     const q = questions[currentIdx]
-    const timeMs = Date.now() - questionStartRef.current
-    timingsRef.current.set(currentIdx, timeMs)
-    const correct = selectedAnswer === q.correctAnswer?.trim()
-    setResults(prev => [...prev, { userAnswer: selectedAnswer, correct, timeMs }])
-    setShowFeedback(true)
-    try { await mistakeRepository.recordPracticeResult(q.id, correct) } catch { /* ignore */ }
+    if (!q || !selectedAnswer.trim() || currentIdx !== results.length) return
+    await persist([...results, grade(q, selectedAnswer, Date.now() - questionStartRef.current)])
   }
 
   function prevQuestion() {
-    if (currentIdx <= 0) return
-    // 保存当前题计时
-    const now = Date.now()
-    const prev = timingsRef.current.get(currentIdx) || 0
-    timingsRef.current.set(currentIdx, prev + (now - questionStartRef.current))
-    // 回到上一题，从 results 恢复答题状态
-    setCurrentIdx(currentIdx - 1)
-    const r = results[currentIdx - 1]
-    if (r) {
-      setSelectedAnswer(r.userAnswer)
-      setShowFeedback(true)
-      if (mode === 'exam') {
-        setExamAnswers(prev2 => ({ ...prev2, [currentIdx - 1]: r.userAnswer }))
-      }
-    } else {
-      setSelectedAnswer('')
-      setShowFeedback(false)
-    }
+    if (currentIdx > 0) setCurrentIdx(currentIdx - 1)
   }
 
   function nextQuestion() {
-    if (currentIdx + 1 >= questions.length) {
-      setPhase('result')
-      return
-    }
-    setCurrentIdx(i => i + 1)
-    setSelectedAnswer('')
-    setShowFeedback(false)
+    if (currentIdx === questions.length - 1) setPhase('result')
+    else setCurrentIdx(currentIdx + 1)
   }
 
   function goToQuestion(idx: number) {
-    const newAnswers = { ...examAnswers }
-    if (selectedAnswer) {
-      newAnswers[currentIdx] = selectedAnswer
-    }
-    const now = Date.now()
-    const prev = timingsRef.current.get(currentIdx) || 0
-    timingsRef.current.set(currentIdx, prev + (now - questionStartRef.current))
-
-    setExamAnswers(newAnswers)
+    const elapsed = Date.now() - questionStartRef.current
+    timingsRef.current.set(currentIdx, (timingsRef.current.get(currentIdx) ?? 0) + elapsed)
     setCurrentIdx(idx)
-    setSelectedAnswer(newAnswers[idx] || '')
   }
 
-  function submitExam() {
-    const finalAnswers = { ...examAnswers }
-    if (selectedAnswer) {
-      finalAnswers[currentIdx] = selectedAnswer
+  async function submitExam() {
+    const elapsed = Date.now() - questionStartRef.current
+    const graded = questions.map((q, i) => grade(q!, answers[i] ?? '',
+      (timingsRef.current.get(i) ?? 0) + (i === currentIdx ? elapsed : 0)))
+    if (await persist(graded)) {
+      setConfirmType(null)
+      setPhase('result')
     }
-
-    const now = Date.now()
-    const prev = timingsRef.current.get(currentIdx) || 0
-    timingsRef.current.set(currentIdx, prev + (now - questionStartRef.current))
-
-    const allResults: { userAnswer: string; correct: boolean; timeMs: number }[] = []
-    for (let i = 0; i < questions.length; i++) {
-      const q = questions[i]
-      const userAnswer = finalAnswers[i] || ''
-      const timeMs = timingsRef.current.get(i) || 0
-      const correct = userAnswer === q.correctAnswer?.trim()
-      allResults.push({ userAnswer, correct, timeMs })
-      if (userAnswer) {
-        try { mistakeRepository.recordPracticeResult(q.id, correct) } catch { /* ignore */ }
-      }
-    }
-    setResults(allResults)
-    setExamAnswers(finalAnswers)
-    setConfirmType(null)
-    setPhase('result')
-  }
-
-  function exitPractice() {
-    setPhase('select')
-    setQuestions([])
-    setConfirmType(null)
   }
 
   async function toggleStar(id: string) {
-    // 乐观更新：先切换本地状态，等 DB 同步后 useMemo 自动修正
-    setOptimisticStars(prev => {
-      const next = new Set(prev)
-      if (next.has(id)) next.delete(id)
-      else next.add(id)
-      return next
-    })
-    try { await mistakeRepository.toggleStar(id) } catch { /* ignore */ }
+    try { await mistakeRepository.toggleStar(id) } catch { window.alert('收藏未保存，请重试') }
   }
 
   async function markMastered(id: string) {
-    try { await mistakeRepository.markMastered(id) } catch { /* ignore */ }
+    try { await mistakeRepository.markMastered(id) } catch { window.alert('掌握状态未保存，请重试') }
   }
 
   async function markAllCorrectMastered() {
-    for (let i = 0; i < questions.length; i++) {
-      if (results[i]?.correct) {
-        try { await mistakeRepository.markMastered(questions[i].id) } catch { /* ignore */ }
-      }
+    const ids = questions.flatMap((q, i) => q && results[i]?.correct ? [q.id] : [])
+    if (!ids.length) return
+    try {
+      await mistakeRepository.markManyMastered(ids)
+      window.alert('已标记本轮答对的题目')
+    } catch {
+      window.alert('未能批量保存掌握状态，请重试')
     }
   }
 
@@ -532,21 +470,21 @@ export function PracticePage() {
             <p className="text-xs text-ink-muted mb-5 tabular">
               {mode === 'practice'
                 ? `已完成 ${results.length}/${questions.length} 题，已作答记录均已保存`
-                : `已答 ${Object.keys(examAnswers).length}/${questions.length} 题`}
+                : `已答 ${answeredCount}/${questions.length} 题`}
             </p>
             <div className="flex gap-2.5">
               <button onClick={() => setConfirmType(null)}
                 className="flex-1 py-2.5 rounded-lg border border-rule bg-paper-card text-ink text-xs font-medium">继续{mode === 'practice' ? '练习' : '考试'}</button>
-              <button onClick={exitPractice}
+              <button onClick={clearPractice}
                 className="flex-1 py-2.5 rounded-lg bg-vermilion text-paper text-xs font-semibold">退出</button>
             </div>
           </>
         ) : (
           <>
             <p className="font-serif-cn text-base font-bold text-ink mb-1">确定交卷吗？</p>
-            <p className="text-xs text-ink-muted mb-1 tabular">已答 {Object.keys(examAnswers).length + (selectedAnswer && !examAnswers[currentIdx] ? 1 : 0)}/{questions.length} 题</p>
+            <p className="text-xs text-ink-muted mb-1 tabular">已答 {answeredCount}/{questions.length} 题</p>
             {(() => {
-              const answered = Object.keys(examAnswers).length + (selectedAnswer && !examAnswers[currentIdx] ? 1 : 0)
+              const answered = answeredCount
               const unanswered = questions.length - answered
               return unanswered > 0 ? (
                 <p className="text-xs text-vermilion mb-5">还有 {unanswered} 题未答，未答的视为错误</p>
@@ -557,7 +495,7 @@ export function PracticePage() {
             <div className="flex gap-2.5">
               <button onClick={() => setConfirmType(null)}
                 className="flex-1 py-2.5 rounded-lg border border-rule bg-paper-card text-ink text-xs font-medium">继续检查</button>
-              <button onClick={submitExam}
+              <button onClick={submitExam} disabled={saving}
                 className="flex-1 py-2.5 rounded-lg bg-ink text-paper text-xs font-semibold">确定交卷</button>
             </div>
           </>
@@ -570,11 +508,23 @@ export function PracticePage() {
 
   // ─── 阶段 1：选择 ───
   if (phase === 'select') {
-    const hasStem = allMistakes.filter(m => m.questionStem && m.correctAnswer).length
+    const hasStem = allMistakes.filter(m => m.questionStem?.trim() && m.correctAnswer?.trim()).length
     const noStemCount = allMistakes.length - hasStem
 
     return (
       <div className="space-y-5 animate-fade-in pb-4">
+        {plan && (plan.due > 0 || plan.completed > 0) && (
+          <section className="rounded-lg border border-rule bg-paper-card p-4 space-y-2">
+            <div className="flex justify-between items-center">
+              <h2 className="font-serif-cn text-sm font-bold">今日复习</h2>
+              <span className="text-xs text-ink-muted">今日已练 {plan.completed} 题</span>
+            </div>
+            <p className="text-xs leading-relaxed text-ink-muted">全科错题按 1、3、7、14、30 天间隔复习，答错次日再练。每天推荐最多 20 题，单科最多 12 题。</p>
+            {plan.questions.length > 0
+              ? <button className="w-full rounded-lg bg-indigoSeal text-paper text-xs font-semibold py-2.5" onClick={() => startPractice(plan.questions)}>今日到期 {plan.due} 题 · 开始复习 {plan.questions.length} 题</button>
+              : <p className="text-xs text-pine">今日推荐已完成，可继续自主练习</p>}
+          </section>
+        )}
         {/* 模块筛选 */}
         <section className="pb-4 border-b border-rule">
           <p className="font-serif-cn text-xs font-bold text-ink tracking-[0.06em] mb-2.5">选择科目</p>
@@ -730,7 +680,7 @@ export function PracticePage() {
             )}
           </div>
           <button
-            onClick={startPractice}
+            onClick={() => startPractice()}
             disabled={filtered.length === 0}
             className="w-full py-3 rounded-lg text-paper text-[13px] font-semibold tracking-[0.04em] bg-ink disabled:opacity-35 active:scale-[0.98] transition-all flex items-center justify-center gap-2"
           >
@@ -749,16 +699,12 @@ export function PracticePage() {
               {records.slice(0, 10).map((r) => {
                 const correctCount = r.results.filter(res => res.correct).length
                 const totalMs = r.results.reduce((s, res) => s + (res.timeMs || 0), 0)
-                const rate = Math.round(correctCount / r.results.length * 100)
+                const rate = Math.round(correctCount / Math.max(1, r.results.length) * 100)
                 return (
                   <div key={r.id} className="flex items-center -mx-2 px-2 hover:bg-paper-deep/50 rounded-md transition-colors">
                     <button
                       onClick={() => {
-                        const qs = r.questionIds
-                          .map(id => mistakeMap.get(id))
-                          .filter(Boolean) as MistakeRecord[]
-                        if (qs.length === 0) return
-                        setQuestions(qs)
+                        setQuestions(historyQuestions(r, mistakeMap))
                         setResults(r.results)
                         setMode(r.mode)
                         setPhase('review')
@@ -777,6 +723,7 @@ export function PracticePage() {
                           <span className={cn('text-[10px] px-1.5 py-0.5 rounded border shrink-0',
                             r.mode === 'exam' ? 'border-indigoSeal/30 text-indigoSeal bg-indigoSeal/5' : 'border-rule text-ink-muted bg-paper-card')}>
                             {r.mode === 'exam' ? '考试' : '刷题'}
+                            {!isAligned(r) ? ' · 数据异常' : r.plannedCount && r.results.length < r.plannedCount ? ' · 未完成' : ''}
                           </span>
                         </div>
                         <div className="flex items-center gap-2 text-xs tabular shrink-0">
@@ -808,17 +755,16 @@ export function PracticePage() {
   }
 
   // ─── 阶段 2：练习 ───
-  if (phase === 'practice' && questions.length > 0) {
+  if (phase === 'practice' && questions[currentIdx]) {
     const q = questions[currentIdx]
     const isLast = currentIdx + 1 >= questions.length
     const latest = getLatest(q.id)
     const practiceCount = latest?.reviewCount ?? q.reviewCount ?? 0
     const wrongCount = latest?.practiceWrongCount ?? q.practiceWrongCount ?? 0
     const statsText = practiceCount > 0 ? `历史做错 ${wrongCount}/${practiceCount} 次` : ''
-    const isStarred = starredSet.has(q.id)
+    const isStarred = Boolean(latest?.starred)
     const isMastered = latest?.mastered ?? q.mastered
 
-    const answeredCount = Object.keys(examAnswers).length + (selectedAnswer && !examAnswers[currentIdx] ? 1 : 0)
     const unansweredCount = questions.length - answeredCount
     const onLastQuestion = isLast
     const progressPct = Math.round(((currentIdx + 1) / questions.length) * 100)
@@ -826,6 +772,7 @@ export function PracticePage() {
     return (
       <div className="space-y-4 animate-fade-in pb-4">
         {confirmDialog}
+        {writeError && <p role="alert" className="text-xs text-vermilion">{writeError}</p>}
 
         {/* 考卷页眉 */}
         <div className="pb-2.5 border-b border-rule space-y-2">
@@ -884,15 +831,20 @@ export function PracticePage() {
           className={cn('relative rounded-lg', handwriting ? 'overflow-hidden bg-paper-card/70 p-3 border border-vermilion/30' : '')}
         >
           <div className={cn(handwriting && 'pointer-events-none select-none')}>
+            <OriginalImage id={q.originalId} more={q.extraOriginalIds} warning />
             {q.questionStem && <QuestionStemView stem={q.questionStem} className="mb-5" />}
 
             {/* 印刷横格选项 */}
             <div className="border-t border-rule divide-y divide-rule">
-              {LETTERS.map(ch => {
+              {answerOptions(q.correctAnswer).length === 0 && (
+                <input className="input-field w-full py-3 px-2" aria-label="输入答案" placeholder="输入答案，按原格式作答"
+                  value={selectedAnswer} disabled={showFeedback || saving} onChange={e => setSelectedAnswer(e.target.value)} />
+              )}
+              {answerOptions(q.correctAnswer).map(ch => {
                 const isSelected = selectedAnswer === ch
-                const isCorrect = showFeedback && ch === q.correctAnswer?.trim()
-                const isWrong = showFeedback && isSelected && ch !== q.correctAnswer?.trim()
-                const disabled = showFeedback
+                const isCorrect = showFeedback && ch === normalizeAnswer(q.correctAnswer)
+                const isWrong = showFeedback && isSelected && ch !== normalizeAnswer(q.correctAnswer)
+                const disabled = showFeedback || saving
                 return (
                   <button
                     key={ch}
@@ -931,16 +883,16 @@ export function PracticePage() {
             {showFeedback && mode === 'practice' && (
               <div className={cn(
                 'mt-5 pl-3.5 py-1 border-l-[2.5px] space-y-1.5',
-                results[results.length - 1]?.correct ? 'border-pine' : 'border-vermilion'
+                results[currentIdx]?.correct ? 'border-pine' : 'border-vermilion'
               )}>
                 <div className="flex items-center gap-2">
-                  {results[results.length - 1]?.correct
+                  {results[currentIdx]?.correct
                     ? <CheckCircle2 size={15} className="text-pine" />
                     : <XCircle size={15} className="text-vermilion" />
                   }
                   <span className={cn('text-xs font-bold tracking-[0.04em]',
-                    results[results.length - 1]?.correct ? 'text-pine' : 'text-vermilion')}>
-                    {results[results.length - 1]?.correct ? '回答正确' : '批改纠错'} · 正确答案 {q.correctAnswer}
+                    results[currentIdx]?.correct ? 'text-pine' : 'text-vermilion')}>
+                    {results[currentIdx]?.correct ? '回答正确' : '批改纠错'} · 正确答案 {q.correctAnswer}
                   </span>
                 </div>
                 {q.quickDiagnosis?.rootCause && (
@@ -992,7 +944,7 @@ export function PracticePage() {
             {statsText && <p className="text-center text-[11px] text-ink-faint tabular">{statsText}</p>}
             <div className="flex gap-2">
               <button
-                onClick={() => setConfirmType('exit')}
+                disabled={saving} onClick={() => setConfirmType('exit')}
                 className="py-2.5 px-4 rounded-lg border border-rule text-xs font-medium text-ink-muted bg-paper-card shrink-0"
               >退出</button>
               {showFeedback ? (
@@ -1008,7 +960,7 @@ export function PracticePage() {
                   </button>
                 </>
               ) : (
-                <button onClick={submitAnswer} disabled={!selectedAnswer}
+                <button onClick={submitAnswer} disabled={saving || !selectedAnswer.trim()}
                   className="flex-1 py-2.5 rounded-lg bg-ink text-paper text-xs font-semibold tracking-[0.04em] disabled:opacity-35">
                   确认作答
                 </button>
@@ -1032,7 +984,7 @@ export function PracticePage() {
             </div>
             <div className="flex gap-2 items-center">
               <button
-                onClick={() => setConfirmType('exit')}
+                disabled={saving} onClick={() => setConfirmType('exit')}
                 className="py-2 px-3 rounded-lg border border-rule text-xs text-ink-muted bg-paper-card"
               >退出</button>
               <span className="text-xs text-ink-muted tabular ml-1">已答 {answeredCount}/{questions.length}</span>
@@ -1083,8 +1035,8 @@ export function PracticePage() {
         </div>
 
         <button
-          onClick={markAllCorrectMastered}
-          className="w-full py-2.5 rounded-lg border border-pine/40 text-xs font-semibold text-pine bg-pine/[0.06] active:bg-pine/10 flex items-center justify-center gap-1.5"
+          onClick={markAllCorrectMastered} disabled={!questions.some((q, i) => q && results[i]?.correct)}
+          className="w-full py-2.5 rounded-lg border border-pine/40 disabled:opacity-40 text-xs font-semibold text-pine bg-pine/[0.06] active:bg-pine/10 flex items-center justify-center gap-1.5"
         >
           <CheckCircle2 size={14} /> 将所有做对的标记为已掌握
         </button>
@@ -1109,7 +1061,7 @@ export function PracticePage() {
   if (phase === 'review' && questions.length > 0) {
     const displayItems = results.map((r, i) => {
       const q = questions[i]
-      const latest = getLatest(q.id)
+      const latest = q ? getLatest(q.id) : undefined
       return { result: r, question: q, latest, index: i }
     }).filter(item => {
       if (reviewFilter === 'wrong' && item.result.correct) return false
@@ -1162,8 +1114,15 @@ export function PracticePage() {
             <p className="text-center text-xs text-ink-faint py-10">没有需要回顾的题目</p>
           ) : (
             displayItems.map(({ result: r, question: q, latest, index }) => {
+              if (!q || !latest) {
+                return (
+                  <div key={index} className="py-3 text-xs text-ink-muted">
+                    第 {index + 1} 题 · 原题已删除或记录无法对应 · 作答 {r.userAnswer || '未作答'} · {r.correct ? '正确' : '错误'} · {r.timeMs}ms
+                  </div>
+                )
+              }
               const isExpanded = expandedSet.has(index)
-              const isStarred = starredSet.has(q.id)
+              const isStarred = Boolean(latest?.starred)
               const isMastered = latest?.mastered ?? q.mastered
               const practiceCount = latest?.reviewCount ?? q.reviewCount ?? 0
               const wrongCount = latest?.practiceWrongCount ?? q.practiceWrongCount ?? 0
@@ -1197,6 +1156,7 @@ export function PracticePage() {
                   {/* 展开内容 */}
                   {isExpanded && (
                     <div className="mt-2.5 pl-3.5 border-l-2 space-y-2.5" style={{ borderColor: r.correct ? '#1F6E52' : '#C93B2B' }}>
+                      <OriginalImage id={q.originalId} more={q.extraOriginalIds} />
                       {q.questionStem && <QuestionStemView stem={q.questionStem} compact />}
                       <div className={cn('text-xs font-semibold tabular', r.correct ? 'text-pine' : 'text-vermilion')}>
                         你的答案：{r.userAnswer || '未作答'} · 正确答案：{q.correctAnswer}
@@ -1228,6 +1188,7 @@ export function PracticePage() {
                         <button
                           onClick={() => {
                             setReviewCache({
+                              mode,
                               questions,
                               results,
                               expandedSet: Array.from(expandedSet),

@@ -1,14 +1,13 @@
-import { useState, useEffect, useRef } from 'react'
+import { useState } from 'react'
+import { useLiveQuery } from 'dexie-react-hooks'
+import { mergeBackup, parseBackup, tableNames, type Backup } from '../services/importService'
 import { Download, Upload, Trash2, Info, Key, Eye, EyeOff, Save, CheckCircle, XCircle, Loader2, FileText, Share2, RefreshCw } from 'lucide-react'
 import { useMistakes } from '../hooks/useMistakes'
 import { db } from '../db/database'
 import { MODULE_LABELS } from '../lib/constants'
 import { validateQwenKey } from '../services/diagnoseService'
 import { validateDeepseekKey, getDsModelName } from '../services/deepseekService'
-import { buildFullBackup, clearAllDatabaseData, type BackupPayload } from '../services/backupService'
-import type { MistakeRecord } from '../models/mistake'
-import type { ReviewPlan } from '../models/review'
-import type { AnalysisReport, ModuleAnalysis, PracticeSession, PracticeRecord } from '../models/analytics'
+import { buildFullBackup, clearAllDatabaseData } from '../services/backupService'
 
 function ApiSettings() {
   const [dashScopeKey, setDashScopeKey] = useState(() => localStorage.getItem('dashscope_key') || '')
@@ -34,9 +33,14 @@ function ApiSettings() {
 
     const results = await Promise.all([
       dk ? validateQwenKey(dk).then(ok => { setDashValid(ok); return ok }).catch(() => { setDashValid(false); return false }) : Promise.resolve(null),
-      dsk ? validateDeepseekKey(dsk).then(ok => { setDSValid(ok); return ok }).catch(() => { setDSValid(false); return false }) : Promise.resolve(null),
+      dsk ? validateDeepseekKey(dsk, dsModel).then(ok => { setDSValid(ok); return ok }).catch(() => { setDSValid(false); return false }) : Promise.resolve(null),
     ])
 
+    if (results.includes(false)) {
+      setValidating(false)
+      setMsg('验证失败，原设置未更改。请检查网络、模型权限和密钥。')
+      return
+    }
     localStorage.setItem('dashscope_key', dk)
     localStorage.setItem('deepseek_key', dsk)
     localStorage.setItem('diag_model', diagModel)
@@ -44,12 +48,8 @@ function ApiSettings() {
     localStorage.setItem('ds_model', dsModel)
 
     setValidating(false)
-    const dashOk = !dk || results[0] !== false
-    const dsOk = !dsk || results[1] !== false
-    if (dashOk && dsOk) {
-      setMsg('API 设置已保存')
-      setTimeout(() => setMsg(''), 2000)
-    }
+    setMsg('API 设置已保存')
+    setTimeout(() => setMsg(''), 2000)
   }
 
   return (
@@ -155,7 +155,8 @@ function ApiSettings() {
         </div>
       </div>
 
-      {msg && <p className="text-xs text-center text-pine font-medium mt-3">{msg}</p>}
+      <p className="text-[11px] text-ink-muted mt-3 leading-relaxed">密钥保存在本机浏览器，不随备份导出。「本机提取」不上传图片。选择云端识别会将图片发送给通义千问，诊断会向所选服务发送题目和作答，综合分析使用 DeepSeek。</p>
+      {msg && <p role="status" className="text-xs text-center text-ink font-medium mt-3">{msg}</p>}
     </section>
   )
 }
@@ -165,15 +166,10 @@ export function SettingsPage() {
   const [message, setMessage] = useState('')
   const [sharing, setSharing] = useState(false)
   const [checking, setChecking] = useState(false)
-  const [importPreview, setImportPreview] = useState<null | {
-    exportedAt: string
-    mistakes: { total: number; added: number; updated: number; skipped: number }
-    practiceRecords: { total: number; added: number }
-    moduleAnalyses: { total: number; added: number }
-    localMistakeCount: number
-    localRecordCount: number
-  }>(null)
-  const importDataRef = useRef<Record<string, unknown> | null>(null)
+  const [importPreview, setImportPreview] = useState<{
+    data: Backup
+    rows: Awaited<ReturnType<typeof mergeBackup>>
+  } | null>(null)
 
   async function handleCheckUpdate() {
     setChecking(true)
@@ -219,22 +215,15 @@ export function SettingsPage() {
     }
   }
 
-  // 预缓存导出数据 — 确保分享时 navigator.share() 能立即调用，不因异步查询丢失用户手势
-  const exportCache = useRef<BackupPayload | null>(null)
-
-  useEffect(() => {
-    let cancelled = false
-    buildFullBackup().then(data => {
-      if (!cancelled) exportCache.current = data
-    })
-    return () => { cancelled = true }
-  }, [mistakes])
+  const paperCount = useLiveQuery(() => db.papers.count(), []) ?? 0
+  const originalCount = useLiveQuery(() => db.originals.count(), []) ?? 0
+  const [downloading, setDownloading] = useState(false)
 
   async function handleShare() {
     setSharing(true)
     setMessage('')
     try {
-      const data = exportCache.current ?? await buildFullBackup()
+      const data = await buildFullBackup()
       const { blob, fileName, summary } = data
 
       if (!navigator.share) {
@@ -257,174 +246,52 @@ export function SettingsPage() {
   }
 
   async function handleDownload() {
+    setDownloading(true)
     try {
-      const data = exportCache.current ?? await buildFullBackup()
+      const data = await buildFullBackup()
       const url = URL.createObjectURL(data.blob)
       const a = document.createElement('a')
       a.href = url
       a.download = data.fileName
       a.click()
       URL.revokeObjectURL(url)
-      setMessage(`✅ 已下载到本地（${data.summary}）`)
+      setMessage(`✅ 已发起下载，请核对文件（${data.summary}）`)
     } catch {
       setMessage('❌ 下载失败')
-    }
+    } finally { setDownloading(false) }
     setTimeout(() => setMessage(''), 3000)
   }
 
-  /** 递归将日期字符串转为 Date 对象 */
-  function reviveDates(obj: unknown): unknown {
-    if (obj === null || obj === undefined) return obj
-    if (typeof obj === 'string') {
-      // ISO 日期字符串 → Date
-      if (/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}/.test(obj)) {
-        return new Date(obj)
-      }
-      return obj
-    }
-    if (Array.isArray(obj)) return obj.map(reviveDates)
-    if (typeof obj === 'object') {
-      const result: Record<string, unknown> = {}
-      for (const [key, value] of Object.entries(obj as Record<string, unknown>)) {
-        // 已知的日期字段名
-        if (['createdAt', 'reviewedAt', 'analyzedAt', 'attemptedAt', 'completedAt', 'date', 'lastMistakeDate', 'weekStart', 'updatedAt'].includes(key) && typeof value === 'string') {
-          result[key] = new Date(value)
-        } else {
-          result[key] = reviveDates(value)
-        }
-      }
-      return result
-    }
-    return obj
-  }
-
-  /** 按 ID 合并表：只新增，已存在则跳过（用于练习记录等只增不改的表） */
-  async function mergeAddOnly<T extends { id: string }>(
-    table: { get(id: string): PromiseLike<unknown>; add(item: NoInfer<T>): PromiseLike<unknown> },
-    items: T[],
-  ): Promise<{ added: number; skipped: number }> {
-    let added = 0, skipped = 0
-    for (const item of items) {
-      const exists = await table.get(item.id)
-      if (!exists) { await table.add(item); added++ }
-      else { skipped++ }
-    }
-    return { added, skipped }
-  }
-
-  /** 计算导入差异（不写入数据库） */
-  async function computeImportDiff(data: Record<string, unknown>) {
-    const mistakesResult = { total: 0, added: 0, updated: 0, skipped: 0 }
-    const recordsResult = { total: 0, added: 0 }
-    const analysesResult = { total: 0, added: 0 }
-
-    if (data.mistakes && Array.isArray(data.mistakes)) {
-      const imported = data.mistakes as MistakeRecord[]
-      mistakesResult.total = imported.length
-      for (const imp of imported) {
-        const local = await db.mistakes.get(imp.id)
-        if (!local) {
-          mistakesResult.added++
-        } else {
-          const localTime = (local.updatedAt?.getTime() ?? local.createdAt?.getTime?.() ?? 0) as number
-          const impTime = (imp.updatedAt?.getTime() ?? imp.createdAt?.getTime?.() ?? 0) as number
-          if (impTime > localTime) { mistakesResult.updated++ }
-          else { mistakesResult.skipped++ }
-        }
-      }
-    }
-
-    if (data.practiceRecords && Array.isArray(data.practiceRecords)) {
-      const items = data.practiceRecords as PracticeRecord[]
-      recordsResult.total = items.length
-      for (const item of items) {
-        const exists = await db.practiceRecords.get(item.id)
-        if (!exists) recordsResult.added++
-      }
-    }
-
-    if (data.moduleAnalyses && Array.isArray(data.moduleAnalyses)) {
-      const items = data.moduleAnalyses as ModuleAnalysis[]
-      analysesResult.total = items.length
-      for (const item of items) {
-        const exists = await db.moduleAnalyses.get(item.id)
-        if (!exists) analysesResult.added++
-      }
-    }
-
-    const localMistakeCount = await db.mistakes.count()
-    const localRecordCount = await db.practiceRecords.count()
-
-    return { mistakes: mistakesResult, practiceRecords: recordsResult, moduleAnalyses: analysesResult, localMistakeCount, localRecordCount }
-  }
-
-  /** 执行实际导入 */
-  async function doImport(data: Record<string, unknown>) {
-    const counts: string[] = []
-    if (data.mistakes && Array.isArray(data.mistakes)) {
-      const imported = data.mistakes as MistakeRecord[]
-      let added = 0, updated = 0
-      for (const imp of imported) {
-        const local = await db.mistakes.get(imp.id)
-        if (!local) { await db.mistakes.add(imp); added++ }
-        else {
-          const localTime = (local.updatedAt?.getTime() ?? local.createdAt?.getTime?.() ?? 0) as number
-          const impTime = (imp.updatedAt?.getTime() ?? imp.createdAt?.getTime?.() ?? 0) as number
-          if (impTime > localTime) { await db.mistakes.put(imp); updated++ }
-        }
-      }
-      if (added || updated) counts.push(`错题 +${added}` + (updated ? ` 更新${updated}` : ''))
-    }
-    if (data.reviewPlans && Array.isArray(data.reviewPlans)) {
-      await mergeAddOnly(db.reviewPlans, data.reviewPlans as ReviewPlan[])
-    }
-    if (data.analysisReports && Array.isArray(data.analysisReports)) {
-      await mergeAddOnly(db.analysisReports, data.analysisReports as AnalysisReport[])
-    }
-    if (data.moduleAnalyses && Array.isArray(data.moduleAnalyses)) {
-      const r = await mergeAddOnly(db.moduleAnalyses, data.moduleAnalyses as ModuleAnalysis[])
-      if (r.added) counts.push(`分析 +${r.added}`)
-    }
-    if (data.practiceSessions && Array.isArray(data.practiceSessions)) {
-      await mergeAddOnly(db.practiceSessions, data.practiceSessions as PracticeSession[])
-    }
-    if (data.practiceRecords && Array.isArray(data.practiceRecords)) {
-      const r = await mergeAddOnly(db.practiceRecords, data.practiceRecords as PracticeRecord[])
-      if (r.added) counts.push(`练习记录 +${r.added}`)
-    }
-    setMessage(counts.length ? `✅ ${counts.join('，')}` : '✅ 数据已是最新，无需合并')
-    if (counts.length) setTimeout(() => window.location.reload(), 1000)
-  }
-
-  async function handleImport() {
+  function handleImport() {
     const input = document.createElement('input')
     input.type = 'file'
     input.accept = '.json'
-    input.onchange = async (e) => {
-      const file = (e.target as HTMLInputElement).files?.[0]
+    input.onchange = async () => {
+      const file = input.files?.[0]
       if (!file) return
       try {
-        const text = await file.text()
-        const raw = JSON.parse(text)
-        const data = reviveDates(raw) as Record<string, unknown>
-        importDataRef.current = data
-        const diff = await computeImportDiff(data)
-        const exportedAtRaw = data.exportedAt
-        const exportedAt = exportedAtRaw instanceof Date
-          ? exportedAtRaw.toISOString()
-          : typeof exportedAtRaw === 'string'
-            ? exportedAtRaw
-            : ''
-        setImportPreview({
-          exportedAt,
-          ...diff,
-        })
-      } catch {
-        setMessage('❌ 文件格式错误')
-        setTimeout(() => setMessage(''), 3000)
+        const data = parseBackup(await file.text())
+        setImportPreview({ data, rows: await mergeBackup(data) })
+      } catch (error) {
+        setMessage(`文件格式错误，未导入。${error instanceof SyntaxError ? '请检查 JSON 格式' : String(error)}`)
+        setTimeout(() => setMessage(''), 5000)
       }
     }
     input.click()
+  }
+
+  async function confirmImport() {
+    if (!importPreview) return
+    setImportPreview(null)
+    try {
+      const rows = await mergeBackup(importPreview.data, true)
+      const changes = rows.filter(r => r.added || r.updated)
+        .map(r => `${tableNames[r.name]}新增 ${r.added}，更新 ${r.updated}`)
+      setMessage(changes.length ? `✅ ${changes.join('、')}` : '✅ 数据已是最新，无需合并')
+    } catch {
+      setMessage('合并失败，已回滚本次写入。请检查空间和备份文件。')
+    }
+    setTimeout(() => setMessage(''), 5000)
   }
 
   async function handleExportPrint() {
@@ -492,7 +359,7 @@ export function SettingsPage() {
             <span className="font-semibold text-pine">{mistakes.filter(m => m.mastered).length}</span>
           </div>
           <div className="flex justify-between py-1 border-b border-dashed border-rule">
-            <span className="text-ink-muted">存储占用</span>
+            <span className="text-ink-muted">题目文本估算（不含原图）</span>
             <span className="font-semibold text-ink">{Math.round(JSON.stringify(mistakes).length / 1024)} KB</span>
           </div>
         </div>
@@ -511,11 +378,11 @@ export function SettingsPage() {
             分享全量备份
           </button>
           <button
-            onClick={handleDownload}
+            onClick={handleDownload} disabled={downloading}
             className="w-full flex items-center gap-3 py-3 text-xs font-medium text-ink hover:bg-paper-deep/50 px-1 transition-colors"
           >
             <Download size={16} className="text-ink-muted" />
-            下载备份到本地（JSON）
+            {downloading ? '正在打包原件…' : '下载备份到本地（JSON）'}
           </button>
           <button
             onClick={handleImport}
@@ -544,65 +411,35 @@ export function SettingsPage() {
             className="w-full flex items-center gap-3 py-3 text-xs font-medium text-vermilion hover:bg-vermilion/5 px-1 transition-colors"
           >
             <Trash2 size={16} />
-            清空全部本地数据
+            清空题库、试卷库、收件箱与任务（保留 AI 设置）
           </button>
         </div>
       </section>
 
       {/* 导入预览弹窗 */}
       {importPreview && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-ink/40 backdrop-blur-[2px] animate-fade-in p-4" onClick={() => { setImportPreview(null); importDataRef.current = null }}>
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-ink/40 backdrop-blur-[2px] animate-fade-in p-4" onClick={() => { setImportPreview(null) }}>
           <div className="bg-paper rounded-xl p-5 max-w-sm w-full border border-rule shadow-2xl animate-fade-in max-h-[80vh] overflow-auto" onClick={e => e.stopPropagation()}>
             <p className="font-serif-cn text-base font-bold text-ink mb-1">导入合并预览</p>
             <p className="text-xs text-ink-faint mb-4 tabular">
-              备份时间：{importPreview.exportedAt ? new Date(importPreview.exportedAt).toLocaleString('zh-CN') : '未知'}
+              备份时间：{importPreview.data.exportedAt?.toLocaleString('zh-CN') ?? '未知'}
             </p>
-
-            <div className="mb-3 pb-3 border-b border-rule">
-              <p className="text-xs font-semibold text-ink mb-1">错题（共 {importPreview.mistakes.total} 条）</p>
-              <div className="flex gap-3 text-xs tabular">
-                <span className={importPreview.mistakes.added > 0 ? 'text-pine font-semibold' : 'text-ink-faint'}>新增 {importPreview.mistakes.added}</span>
-                <span className={importPreview.mistakes.updated > 0 ? 'text-indigoSeal font-semibold' : 'text-ink-faint'}>更新 {importPreview.mistakes.updated}</span>
-                <span className="text-ink-faint">跳过 {importPreview.mistakes.skipped}</span>
+            {importPreview.rows.map(r => (
+              <div key={r.name} className="py-2 border-t border-rule text-xs tabular">
+                <p className="font-semibold text-ink">{tableNames[r.name]}（共 {r.total} 条）</p>
+                <p className="mt-1 text-ink-muted">新增 {r.added} · 更新 {r.updated} · 跳过 {r.skipped}</p>
+                <p className="mt-1 text-ink-faint">合并后本地总量 {r.before} → {r.before + r.added}</p>
               </div>
-            </div>
-
-            {importPreview.practiceRecords.total > 0 && (
-              <div className="mb-3 pb-3 border-b border-rule">
-                <p className="text-xs font-semibold text-ink mb-1">练习记录（共 {importPreview.practiceRecords.total} 条）</p>
-                <div className="text-xs tabular">
-                  {importPreview.practiceRecords.added > 0 ? <span className="text-pine font-semibold">新增 {importPreview.practiceRecords.added}</span> : <span className="text-ink-faint">无新增</span>}
-                </div>
-              </div>
-            )}
-
-            {importPreview.moduleAnalyses.total > 0 && (
-              <div className="mb-3 pb-3 border-b border-rule">
-                <p className="text-xs font-semibold text-ink mb-1">模块分析（共 {importPreview.moduleAnalyses.total} 条）</p>
-                <div className="text-xs tabular">
-                  {importPreview.moduleAnalyses.added > 0 ? <span className="text-pine font-semibold">新增 {importPreview.moduleAnalyses.added}</span> : <span className="text-ink-faint">无新增</span>}
-                </div>
-              </div>
-            )}
-
-            <div className="bg-paper-card border border-rule rounded-lg p-3 mb-4 text-xs text-ink-muted space-y-0.5 tabular">
-              <p className="font-medium text-ink">合并后本地总量：</p>
-              <p>错题：{importPreview.localMistakeCount} → {importPreview.localMistakeCount + importPreview.mistakes.added} 条</p>
-              <p>练习记录：{importPreview.localRecordCount} → {importPreview.localRecordCount + importPreview.practiceRecords.added} 条</p>
-            </div>
+            ))}
+            <p className="text-xs text-ochre mb-3 leading-relaxed">同 ID 的较新题目会整条替换本地记录，合并前建议先备份。历史记录保留，未完成的同轮刷题可补全。</p>
 
             <div className="flex gap-2">
               <button
-                onClick={() => { setImportPreview(null); importDataRef.current = null }}
+                onClick={() => { setImportPreview(null) }}
                 className="flex-1 py-2 rounded-lg border border-rule text-xs font-medium text-ink-muted bg-paper-card"
               >取消</button>
               <button
-                onClick={async () => {
-                  const data = importDataRef.current
-                  setImportPreview(null)
-                  importDataRef.current = null
-                  if (data) await doImport(data)
-                }}
+                onClick={confirmImport}
                 className="flex-1 py-2 rounded-lg bg-ink text-paper text-xs font-semibold"
               >确认合并</button>
             </div>
@@ -617,9 +454,10 @@ export function SettingsPage() {
       <section className="pb-5 border-b border-rule">
         <h2 className="font-serif-cn text-sm font-bold text-ink tracking-[0.06em] mb-2">备份说明</h2>
         <div className="space-y-1.5 text-xs text-ink-muted leading-relaxed">
-          <p><strong className="text-ink">上次自动备份：</strong>{localStorage.getItem('lastAutoBackup') || '从未备份'}</p>
-          <p><strong className="text-ink">自动备份机制：</strong>每天首次打开概览页时自动导出全量备份到下载目录</p>
-          <p className="text-vermilion">清除浏览器缓存会丢失本地数据，建议定期转存备份文件至网盘或 iCloud。</p>
+          <p>备份含收件箱、草稿、{paperCount} 套试卷和 {originalCount} 份图片或 PDF 原件。任务与密钥不导出，恢复后按需重新发起识别。</p>
+          <p><strong className="text-ink">上次发起自动备份：</strong>{localStorage.getItem('lastAutoBackup') || '从未备份'}</p>
+          <p><strong className="text-ink">自动备份机制：</strong>收录至少 3 题后，每天首次进入概览页会尝试下载，请核对下载目录。</p>
+          <p className="text-vermilion">清除站点数据会丢失本地题库，建议定期转存备份文件至网盘或 iCloud。</p>
         </div>
       </section>
 
@@ -632,8 +470,8 @@ export function SettingsPage() {
 
       {/* 关于 */}
       <section className="text-xs text-ink-faint leading-relaxed space-y-1">
-        <p className="font-serif-cn font-bold text-ink-muted">错题集 · v1.0</p>
-        <p>所有错题与记录仅存于本地浏览器，支持离线使用与主屏幕安装。</p>
+        <p className="font-serif-cn font-bold text-ink-muted">错题集 · v1.4</p>
+        <p>题库由浏览器本地保存，离线可查看和练习，AI 服务需要网络。</p>
         <p className="tabular text-[11px]">构建时间：{typeof __BUILD_TIME__ === 'string' && __BUILD_TIME__ !== 'undefined' ? __BUILD_TIME__ : new Date().toLocaleString('zh-CN', { timeZone: 'Asia/Shanghai' })}</p>
       </section>
     </div>

@@ -1,3 +1,5 @@
+import { normalizeAnswer } from './practice'
+import type { MistakeRecord, QuickDiagnosis } from '../models/mistake'
 export interface DiagnosisResult {
   aiAnswer: string; aiCorrect: boolean; style: string; step1bCalled: boolean
   originalAiAnswer: string
@@ -28,13 +30,24 @@ export function parseJson<T>(text: string, fallback: T): T {
   }
 }
 
-export const cleanAnswer = (a: string) => a.trim().replace(/[. (（].*$/, '')
+export const cleanAnswer = normalizeAnswer
+
+export function needsDiagnosis(m: MistakeRecord) {
+  return !m.quickDiagnosis?.solution?.trim() || m.quickDiagnosis.solution === '解析异常'
+}
+
+export function toQuickDiag(result: DiagnosisResult): QuickDiagnosis {
+  const { aiAnswer, aiCorrect, difficulty, examPoint, keyDifferentiator, solution, traps,
+    userErrorStep, rootCause, fix, step1Solution, step1RootCause, step1AiAnswer } = result
+  return { aiAnswer, aiCorrect, difficulty, examPoint, keyDifferentiator, solution, traps,
+    userErrorStep, rootCause, fix, step1Solution, step1RootCause, step1AiAnswer, analyzedAt: new Date() }
+}
 
 export function deriveAnswer(solution: string, questionStem: string): string | null {
   // 先尝试通用答案模式（适用于所有题型，不只是多部分判断题）
-  const ans = solution.match(/答案[是为：:]\s*([A-D])/); if (ans) return ans[1]
-  const pick = solution.match(/[选应]为\s*([A-D])/); if (pick) return pick[1]
-  const pick2 = solution.match(/[故应]选\s*([A-D])/); if (pick2) return pick2[1]
+  const ans = solution.match(/答案[是为：:]\s*([A-E])/); if (ans) return ans[1]
+  const pick = solution.match(/[选应]为\s*([A-E])/); if (pick) return pick[1]
+  const pick2 = solution.match(/[故应]选\s*([A-E])/); if (pick2) return pick2[1]
 
   // 多部分判断题（①②③ + 对/错）
   const items: { num: string; correct: boolean }[] = []
@@ -42,7 +55,7 @@ export function deriveAnswer(solution: string, questionStem: string): string | n
   while ((m = re.exec(solution)) !== null) items.push({ num: m[1], correct: m[2] === '对' })
   if (items.length >= 2) {
     const correctNums = items.filter(i => i.correct).map(i => i.num).join('')
-    const omre = /([A-D])\s*[.、]\s*([①②③④⑤⑥⑦⑧]+)/g; let om: RegExpExecArray | null
+    const omre = /([A-E])\s*[.、]\s*([①②③④⑤⑥⑦⑧]+)/g; let om: RegExpExecArray | null
     while ((om = omre.exec(questionStem)) !== null) if (om[2] === correctNums) return om[1]
   }
 
@@ -105,7 +118,7 @@ export const STEP1_PROMPT = (m: string, q: string, myAnswer?: string) => {
 ${method ? `\n## 参考方法论\n${method}\n` : ''}
 ## 题目\n${q}${myAnswer ? `\n（用户选择了${myAnswer}，分析时请针对这个错误选项说明错因）` : ''}
 输出JSON：
-{"aiAnswer":"单个字母","questionType":"题型","difficulty":"难度+说明","examPoint":"考什么","keyDifferentiator":"关键分辨点","knowledgePoint":"具体知识点","subCategory":"细分考点","module":"言语理解与表达/数量关系/判断推理/资料分析/常识判断/政治理论","traps":"最有诱惑力的错误选项及其原因（题目设计的客观陷阱）","userErrorCause":"做错这道题最可能的思维原因（从做题者角度）","improvementMethod":"针对这个错因的改进方法（30字内）","solution":"解析内容"}
+{"aiAnswer":"单个选项字母、对、错或数值","questionType":"题型","difficulty":"难度+说明","examPoint":"考什么","keyDifferentiator":"关键分辨点","knowledgePoint":"具体知识点","subCategory":"细分考点","module":"言语理解与表达/数量关系/判断推理/资料分析/常识判断/政治理论","traps":"最有诱惑力的错误选项及其原因（题目设计的客观陷阱）","userErrorCause":"做错这道题最可能的思维原因（从做题者角度）","improvementMethod":"针对这个错因的改进方法（30字内）","solution":"解析内容"}
 只返回JSON。`
 }
 
@@ -116,10 +129,25 @@ ${method ? `\n## 参考方法论\n${method}\n` : ''}
 ## 题目\n${q}\n输出JSON：{"aiAnswer":"${correctAnswer}","difficulty":"...","examPoint":"...","keyDifferentiator":"...","knowledgePoint":"...","subCategory":"...","module":"...","traps":"...","userErrorCause":"做错这道题最可能的思维原因（从做题者角度）","improvementMethod":"针对这个错因的改进方法（30字内）","solution":"解析内容"}`
 }
 
-export const DEFAULT_STEP1: Step1Result = {
-  aiAnswer: '?', questionType: '未知', difficulty: '未知', examPoint: '未知', keyDifferentiator: '未知',
-  knowledgePoint: '', subCategory: '', module: '', solution: '解析异常', traps: '解析异常',
-  userErrorCause: '', improvementMethod: '',
+function parseStep(text: string): Step1Result {
+  const value = parseJson<Partial<Step1Result> | null>(text, null)
+  if (value && typeof value.aiAnswer === 'number' && Number.isFinite(value.aiAnswer)) {
+    value.aiAnswer = String(value.aiAnswer)
+  }
+  if (!value || typeof value.solution !== 'string' || !value.solution.trim() ||
+      value.solution.trim() === '解析异常' || typeof value.aiAnswer !== 'string' ||
+      !value.aiAnswer.trim() || value.aiAnswer.trim() === '?') {
+    throw new Error('AI 未返回有效答案和解析，请重试')
+  }
+  const field = (v: unknown) => typeof v === 'string' || typeof v === 'number' ? String(v).trim() : ''
+  return {
+    aiAnswer: value.aiAnswer, solution: value.solution.trim(),
+    difficulty: field(value.difficulty), examPoint: field(value.examPoint),
+    keyDifferentiator: field(value.keyDifferentiator), knowledgePoint: field(value.knowledgePoint),
+    subCategory: field(value.subCategory), module: field(value.module), traps: field(value.traps),
+    userErrorCause: field(value.userErrorCause), improvementMethod: field(value.improvementMethod),
+    questionType: field(value.questionType),
+  }
 }
 
 export async function diagnose(
@@ -132,7 +160,7 @@ export async function diagnose(
     { role: 'system', content: sysMsg },
     { role: 'user', content: STEP1_PROMPT(moduleName, questionStem, myAnswer) },
   ], 8000)
-  const step1 = parseJson<Step1Result>(s1, DEFAULT_STEP1)
+  const step1 = parseStep(s1)
 
   const { solution, traps, userErrorCause, improvementMethod } = step1
   let aiAnswer = cleanAnswer(step1.aiAnswer)
@@ -172,7 +200,10 @@ export async function diagnoseStep1b(
     { role: 'system', content: sysMsg },
     { role: 'user', content: STEP1B_PROMPT(moduleName, questionStem, correctAnswer, myAnswer) },
   ], 6000)
-  const fixup = parseJson<Step1Result>(s1b, { ...DEFAULT_STEP1, aiAnswer: correctAnswer })
+  const fixup = parseStep(s1b)
+  if (cleanAnswer(fixup.aiAnswer) !== cleanAnswer(correctAnswer)) {
+    throw new Error('重推结果与标准答案不符，请核对题目和答案')
+  }
 
   return {
     aiAnswer: cleanAnswer(correctAnswer),

@@ -1,3 +1,6 @@
+import { db } from '../db'
+import { mapModule, JudgmentSubType, JUDGMENT_SUB_LABELS } from '../models/exam'
+import { batchDiagnosisQueue } from '../services/batchDiagnosisQueue'
 import { useState } from 'react'
 import { ArrowLeft, Save, ChevronDown, ChevronUp, CheckSquare, Square } from 'lucide-react'
 import { useMistakeActions } from '../hooks/useMistakes'
@@ -11,17 +14,17 @@ import type { CreateMistakeInput } from '../models/mistake'
 
 const ALL_MODULES = Object.values(ExamModule) as ExamModule[]
 
-export function BatchConfirm({ results, failedCount = 0, onBack }: { results: OcrResult[]; failedCount?: number; onBack: () => void }) {
+export function BatchConfirm({ results, failedCount = 0, onBack, questionType, errorType }: { questionType: QuestionType; errorType: ErrorType; results: OcrResult[]; failedCount?: number; onBack: () => void }) {
   const { create } = useMistakeActions()
   const [saving, setSaving] = useState(false)
   const [saveDone, setSaveDone] = useState(false)
   const [questions, setQuestions] = useState(
     results.map(r => ({
       ...r,
-      myAnswer: '',
+      myAnswer: r.myAnswer ?? '',
       selected: true,
       needDiag: false,
-      expanded: false,
+      expanded: !mapModule(r.module),
     }))
   )
 
@@ -38,7 +41,7 @@ export function BatchConfirm({ results, failedCount = 0, onBack }: { results: Oc
       const n = [...prev]
       if (field === 'difficulty') {
         const num = Number(value)
-        n[i] = { ...n[i], difficulty: (num >= 1 && num <= 5 ? num : 3) as 1 | 2 | 3 | 4 | 5 }
+        n[i] = { ...n[i], difficulty: (Number.isInteger(num) && num >= 1 && num <= 5 ? num : 3) as 1 | 2 | 3 | 4 | 5 }
       } else {
         n[i] = { ...n[i], [field]: value }
       }
@@ -49,38 +52,43 @@ export function BatchConfirm({ results, failedCount = 0, onBack }: { results: Oc
   const selectedCount = questions.filter(q => q.selected).length
 
   async function handleSave() {
-    setSaving(true)
     const selected = questions.filter(q => q.selected)
-    for (const q of selected) {
-      const input: CreateMistakeInput = {
-        entryType: EntryType.PHOTO,
-        questionType: QuestionType.MISTAKE,
-        module: mapModule(q.module),
-        errorType: ErrorType.KNOWLEDGE_GAP,
-        knowledgePoint: q.knowledgePoint || '',
-        subCategory: q.subCategory || '',
-        questionStem: q.questionStem || undefined,
-        correctAnswer: q.correctAnswer || undefined,
-        difficulty: (q.difficulty >= 1 && q.difficulty <= 5 ? q.difficulty : 3) as 1|2|3|4|5,
-        myAnswer: q.myAnswer || undefined,
-        judgmentSubType: undefined,
-        notes: undefined,
-        source: undefined,
-      }
-      await create(input)
+    const invalid = questions.findIndex(q => q.selected && (!mapModule(q.module) || !q.questionStem.trim() ||
+      (q.needDiag && !q.correctAnswer.trim())))
+    if (invalid >= 0) {
+      window.alert(`请补全第 ${invalid + 1} 题的科目、题干及诊断所需的正确答案`)
+      return
     }
-    setSaving(false)
-    setSaveDone(true)
-  }
-
-  function mapModule(m: string): ExamModule {
-    if (m.includes('言语')) return ExamModule.VERBAL
-    if (m.includes('数量')) return ExamModule.QUANTITATIVE
-    if (m.includes('判断')) return ExamModule.JUDGMENT
-    if (m.includes('资料')) return ExamModule.DATA_ANALYSIS
-    if (m.includes('常识')) return ExamModule.COMMON_KNOWLEDGE
-    if (m.includes('政治')) return ExamModule.POLITICAL
-    return ExamModule.JUDGMENT
+    setSaving(true)
+    try {
+      const records = await db.transaction('rw', db.mistakes, async () => {
+        const created = []
+        for (const q of selected) {
+          const module = mapModule(q.module)!
+          const input: CreateMistakeInput = {
+            entryType: EntryType.PHOTO, questionType, module, errorType, questionNumber:q.number || undefined,
+            knowledgePoint: q.knowledgePoint.trim(), subCategory: q.subCategory.trim(),
+            questionStem: q.questionStem.trim(), correctAnswer: q.correctAnswer.trim() || undefined,
+            difficulty: q.difficulty, myAnswer: q.myAnswer.trim() || undefined,
+            judgmentSubType: module === ExamModule.JUDGMENT ? Object.values(JudgmentSubType).find(
+              sub => sub === q.judgmentSubType || JUDGMENT_SUB_LABELS[sub] === q.judgmentSubType
+            ) : undefined,
+          }
+          created.push(await create(input))
+        }
+        return created
+      })
+      setSaveDone(true)
+      const targets = records.filter((_, i) => selected[i].needDiag)
+      if (targets.length) {
+        try { await batchDiagnosisQueue.start(targets) }
+        catch { window.alert('题目已保存，诊断任务未加入。可从错题本重试。') }
+      }
+    } catch {
+      window.alert('批量保存失败，请检查存储空间后重试')
+    } finally {
+      setSaving(false)
+    }
   }
 
   if (saveDone) {
@@ -90,7 +98,7 @@ export function BatchConfirm({ results, failedCount = 0, onBack }: { results: Oc
           <Save size={26} className="text-pine" />
         </div>
         <p className="font-serif-cn text-lg font-bold text-ink mb-1">已保存 {selectedCount} 道题</p>
-        <p className="text-xs text-ink-muted">可以前往错题本查看并逐道 AI 诊断</p>
+        <p className="text-xs text-ink-muted">可在错题本查看题目、诊断进度及失败提示</p>
         <div className="flex gap-2 mt-6 justify-center">
           <button onClick={onBack}
             className="px-5 py-2 rounded-lg bg-ink text-paper text-xs font-semibold">继续拍照</button>
@@ -136,8 +144,8 @@ export function BatchConfirm({ results, failedCount = 0, onBack }: { results: Oc
               </button>
               <span className="text-xs font-serif-cn font-bold text-ink-faint shrink-0 tabular">#{i + 1}</span>
               <span className="text-[11px] font-semibold px-1.5 py-0.5 rounded text-paper shrink-0"
-                style={{ backgroundColor: MODULE_COLORS[mapModule(q.module)] }}>
-                {MODULE_LABELS[mapModule(q.module)]}
+                style={{ backgroundColor: MODULE_COLORS[mapModule(q.module)!] || '#946329' }}>
+                {MODULE_LABELS[mapModule(q.module)!] || '请选择科目'}
               </span>
               <p className="text-xs text-ink truncate flex-1">{q.knowledgePoint || q.questionStem?.slice(0, 30)}</p>
               {q.correctAnswer && (
@@ -238,7 +246,7 @@ export function BatchConfirm({ results, failedCount = 0, onBack }: { results: Oc
             selectedCount && !saving ? 'bg-ink text-paper active:scale-[0.98]' : 'bg-rule text-ink-faint')}>
           <Save size={15} /> {saving ? '保存中...' : `保存所选（${selectedCount} 道）`}
         </button>
-        <p className="text-[10px] text-ink-faint text-center mt-1.5">保存后可在错题本中查看并逐道 AI 诊断</p>
+        <p className="text-[10px] text-ink-faint text-center mt-1.5">保存时，已标记的题将发送给当前 AI 服务进行诊断。进度见错题本。</p>
       </div>
     </div>
   )

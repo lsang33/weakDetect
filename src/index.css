@@ -70,3 +70,201 @@ body {
     transition-duration: 0.01ms !important;
   }
 }
+
+.intake {
+  --control-radius: 8px;
+  color: var(--ink);
+}
+.intake button, .intake input, .intake select, .intake textarea {
+  accent-color: var(--indigo-seal);
+}
+.intake-tab {
+  font-family: "Songti SC", "STSong", serif;
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--ink-muted);
+  padding-bottom: 10px;
+  border-bottom: 2px solid transparent;
+}
+.intake-tab[aria-pressed=true] {
+  color: var(--ink);
+  border-color: var(--vermilion);
+}
+.intake-source, .intake-btn, .intake-chip {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid var(--rule);
+  border-radius: var(--control-radius);
+  background: var(--paper-card);
+  gap: 6px;
+  padding: 9px 12px;
+  font-weight: 600;
+  transition: background-color 120ms ease, transform 120ms ease;
+}
+.intake-source {
+  flex-direction: column;
+  padding: 16px 4px;
+  gap: 9px;
+  font-size: 13px;
+}
+.intake-source svg { stroke-width: 1.5; }
+.intake-chip { padding: 7px 10px; color: var(--ink-muted); font-size: 12px; }
+.intake-chip[aria-pressed=true] {
+  background: #ebf0f7;
+  border-color: #b6c7df;
+  color: var(--indigo-seal);
+}
+.intake .dark { background: var(--ink); border-color: var(--ink); color: var(--paper); }
+.intake button:active { transform: scale(0.98); }
+.intake button:disabled { opacity: 0.45; }
+.intake-input {
+  padding: 9px;
+  font-size: 13px;
+  background: var(--paper-card);
+  border: 1px solid var(--rule);
+  border-radius: 6px;
+}
+.intake :focus-visible { outline: 2px solid var(--indigo-seal); outline-offset: 2px; }
+
+/* 整卷扫描 */
+.scan-entry, .scan-choice {
+  display: flex;
+  align-items: center;
+  text-align: left;
+  gap: 14px;
+  width: 100%;
+  padding: 14px 16px;
+  line-height: 1.65;
+  border-radius: 10px;
+}
+.scan-entry { background: var(--indigo-seal); color: #dfe8f8; }
+.scan-choice { background: var(--paper-card); color: var(--ink-muted); border: 1px solid var(--rule); }
+.scan-entry span, .scan-choice span { flex: 1; }
+.scan-entry strong, .scan-choice strong {
+  display: block;
+  font-family: "Songti SC", "STSong", serif;
+  font-size: 16px;
+  color: white;
+}
+.scan-choice strong { color: var(--ink); margin-bottom: 4px; }
+.scan-choice svg { color: var(--indigo-seal); }
+.scan-dialog {
+  --control-radius: 8px;
+  margin: auto;
+  padding: 0;
+  width: min(95vw, 800px);
+  max-width: 100%;
+  max-height: 96dvh;
+  border: none;
+  border-radius: 14px;
+  background: var(--paper);
+  color: var(--ink);
+  font-size: 13px;
+  overscroll-behavior: contain;
+}
+.scan-dialog::backdrop { background: rgba(12,17,24,.66); }
+.scan-dialog:has(.scan-choice) { width: min(95vw, 490px); }
+.scan-body { display: flex; flex-direction: column; max-height: 96dvh; }
+.scan-body header { flex-shrink: 0; }
+.scan-stage:not([hidden]) { display: flex; flex-direction: column; height: min(79dvh, 860px); min-height: 0; }
+.scan-view { position: relative; background: #12181e; flex: 1; min-height: 130px; }
+.scan-view video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
+.scan-controls { padding: 14px 16px; display: grid; gap: 10px; align-content: center; }
+.scan-controls button, .scan-body footer button { min-height: 42px; }
+.scan-guide {
+  position: absolute;
+  inset: 6%;
+  pointer-events: none;
+  color: #ffffffb3;
+  background:
+    linear-gradient(currentColor 0 0) left top, linear-gradient(currentColor 0 0) right top,
+    linear-gradient(currentColor 0 0) left bottom, linear-gradient(currentColor 0 0) right bottom,
+    linear-gradient(currentColor 0 0) left top, linear-gradient(currentColor 0 0) right top,
+    linear-gradient(currentColor 0 0) left bottom, linear-gradient(currentColor 0 0) right bottom;
+  background-size: 24px 2px,24px 2px,24px 2px,24px 2px,2px 24px,2px 24px,2px 24px,2px 24px;
+  background-repeat: no-repeat;
+}
+.scan-guide[data-steady=true] { color: #67e8ba; }
+.scan-thumb { position: relative; background: var(--paper-card); border: 1px solid var(--rule); border-radius: 6px; padding: 5px; font-size: 11px; }
+.scan-thumb img { width: 100%; height: 126px; object-fit: contain; margin-bottom: 6px; }
+.scan-thumb b { position: absolute; top: 4px; right: 4px; background: var(--vermilion); color: white; padding: 1px 5px; border-radius: 3px; }
+@media (max-height: 530px) and (min-width: 600px) {
+  .scan-stage:not([hidden]) { flex-direction: row; }
+  .scan-controls { width: 48%; align-content: start; overflow: auto; }
+}
+@media (max-width: 600px) {
+  .scan-dialog:not(:has(.scan-choice)) { width: 100%; border-radius: 0; }
+  .scan-controls { padding: 12px; }
+}
+
+/* 试卷库 */
+.paper-result, .paper-save {
+  background: #edf1f6;
+  border-radius: 8px;
+  line-height: 1.6;
+  padding: 13px 15px;
+}
+.paper-save {
+  display: flex;
+  text-align: left;
+  width: 100%;
+  align-items: center;
+  gap: 12px;
+  color: var(--indigo-seal);
+}
+.paper-save span { flex: 1; }
+.paper-grid {
+  display: grid;
+  gap: 10px;
+  grid-template-columns: repeat(auto-fill,minmax(90px,1fr));
+  max-height: 350px;
+  overflow: auto;
+  padding: 3px;
+}
+.paper-tile {
+  background: var(--paper-card);
+  border: 1px solid var(--rule);
+  border-radius: 6px;
+  padding: 6px;
+  width: 100%;
+  text-align: center;
+  line-height: 1.6;
+  font-size: 11px;
+}
+.paper-tile[aria-pressed=true] { outline: 2px solid var(--indigo-seal); }
+.paper-tile img { width: 100%; object-fit: contain; height: 100px; margin-bottom: 4px; }
+.paper-tile span:last-child { color: var(--ink-muted); }
+.paper-check { display: grid; place-items: center; position: absolute; right: 0; top: 0; width: 44px; height: 44px; }
+.paper-check input { width: 20px; height: 20px; }
+
+.device-extract {
+  padding: 12px;
+  border: 1px solid #c6dbd0;
+  background: #eef5f0;
+  border-radius: 9px;
+  font-size: 12px;
+  margin-bottom: 12px;
+}
+.device-extract .device-primary {
+  background: var(--pine);
+  color: white;
+  border-color: var(--pine);
+}
+.device-extract .intake-input { flex-basis: 110px; }
+.device-extract .intake-btn { flex-grow: 1; min-height: 44px; }
+.device-progress {
+  background: var(--paper);
+  color: var(--ink);
+  max-width: min(90vw,400px);
+  width: 100%;
+  margin: auto;
+  padding: 23px;
+  border-radius: 12px;
+  font-size: 13px;
+}
+.device-progress::backdrop { background: rgb(12 17 24 / 60%); }
+@media (pointer: coarse) {
+  .intake .intake-input { font-size: 16px; }
+  .intake .intake-btn { min-height: 44px; }
+}

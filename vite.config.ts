@@ -1,9 +1,46 @@
 import { defineConfig } from 'vite'
 import react from '@vitejs/plugin-react'
 import { VitePWA } from 'vite-plugin-pwa'
-import { copyFileSync } from 'fs'
+import { copyFileSync, readFileSync } from 'fs'
+import type { Plugin } from 'vite'
 import { resolve } from 'path'
-import { execSync } from 'child_process'
+
+// Same-origin worker, language packs and the three LSTM variants used by Tesseract 7.
+// Use package-lock versions in dev and production. No client-side CDN fallback.
+function offlineOcr(): Plugin {
+  const resources = new Map<string,string>([
+    ['worker.min.js', 'tesseract.js/dist/worker.min.js'],
+    ['worker.min.js.LICENSE.txt', 'tesseract.js/dist/worker.min.js.LICENSE.txt'],
+    ['LICENSE.txt', 'tesseract.js/LICENSE.md'],
+    ['LICENSE-core.txt', 'tesseract.js-core/LICENSE'],
+  ])
+  for (const variant of ['', '-simd', '-relaxedsimd']) {
+    const name = `tesseract-core${variant}-lstm.wasm.js`
+    resources.set(name, 'tesseract.js-core/' + name)
+  }
+  for (const language of ['chi_sim','eng']) {
+    const name = language + '.traineddata.gz'
+    resources.set(name, `@tesseract.js-data/${language}/4.0.0_best_int/${name}`)
+  }
+  const load = (path: string) => readFileSync(resolve(__dirname, 'node_modules', path))
+  return {
+    name: 'offline-ocr',
+    configureServer(server) {
+      server.middlewares.use((req,res,next) => {
+        const filename = req.url?.split('?')[0].match(/^\/(?:weakDetect\/)?ocr\/([^/]+)$/)?.[1]
+        const asset = filename && resources.get(filename)
+        if (!asset) return next()
+        res.setHeader('Content-Type', filename.endsWith('.js') ? 'application/javascript' : 'application/octet-stream')
+        res.end(load(asset))
+      })
+    },
+    generateBundle() {
+      for (const [name, path] of resources) {
+        this.emitFile({ type:'asset', fileName:'ocr/'+name, source:load(path) })
+      }
+    },
+  }
+}
 
 export default defineConfig({
   base: '/weakDetect/',
@@ -13,11 +50,12 @@ export default defineConfig({
   },
   plugins: [
     react(),
+    offlineOcr(),
     {
       name: 'build-extras',
-      writeBundle() {
-        copyFileSync(resolve(__dirname, 'dist/index.html'), resolve(__dirname, 'dist/404.html'))
-        execSync(`python3 ${resolve(__dirname, 'scripts/generate-icons.py')} ${resolve(__dirname, 'dist')}`)
+      writeBundle(options) {
+        const dir = options.dir ?? resolve(__dirname, 'dist')
+        copyFileSync(resolve(dir, 'index.html'), resolve(dir, '404.html'))
       },
     },
     VitePWA({
@@ -32,6 +70,10 @@ export default defineConfig({
         display: 'standalone',
         orientation: 'portrait',
         start_url: '/weakDetect/',
+        share_target: {
+          action: '/weakDetect/receive', method: 'POST', enctype: 'multipart/form-data',
+          params: { files: [{ name: 'images', accept: ['image/*'] }] },
+        },
         icons: [
           {
             src: 'icon-192.png',
@@ -47,7 +89,9 @@ export default defineConfig({
         ],
       },
       workbox: {
-        globPatterns: ['**/*.{js,css,html,svg,png,woff2}'],
+        importScripts: ['share-inbox.js'],
+        maximumFileSizeToCacheInBytes: 5 * 1024 * 1024,
+        globPatterns: ['**/*.{js,mjs,css,html,svg,png,woff2}', 'ocr/*.traineddata.gz'],
         runtimeCaching: [
           {
             urlPattern: /^https:\/\/fonts\.googleapis\.com\/.*/i,

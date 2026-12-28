@@ -1,3 +1,7 @@
+import { OriginalImage } from '../components/OriginalImage'
+import { insightOf } from '../services/insights'
+import { toQuickDiag } from '../services/diagnosisCore'
+import { practiceStatsById } from '../services/practice'
 import { useState, useEffect, useMemo } from 'react'
 import { useParams, useNavigate } from 'react-router-dom'
 import { useLiveQuery } from 'dexie-react-hooks'
@@ -14,7 +18,7 @@ import type { ImprovementAttempt, UpdateMistakeInput, QuickDiagnosis } from '../
 import { CameraCapture } from '../components/CameraCapture'
 import { QuestionStemView } from '../components/QuestionStemView'
 import type { OcrResult } from '../services/ocrService'
-import { diagnoseMistake as qwenDiagnose, diagnoseMistakeStep1b as qwenDiagnoseStep1b, type DiagnosisResult } from '../services/diagnoseService'
+import { diagnoseMistake as qwenDiagnose, diagnoseMistakeStep1b as qwenDiagnoseStep1b } from '../services/diagnoseService'
 import { deepseekDiagnose, deepseekDiagnoseStep1b, getDsModelName } from '../services/deepseekService'
 import { cn } from '../lib/cn'
 import { mistakeRepository, practiceRecordRepository } from '../db'
@@ -40,6 +44,7 @@ export function MistakeDetailPage() {
   const [showCamera, setShowCamera] = useState(false)
   const [showAddAttempt, setShowAddAttempt] = useState(false)
   const [editField, setEditField] = useState<'module' | 'errorType' | null>(null)
+  const [pointDraft, setPointDraft] = useState<string | null>(null)
   const [editingStem, setEditingStem] = useState(false)
   const [stemDraft, setStemDraft] = useState<string | null>(null)
   const [correctDraft, setCorrectDraft] = useState<string | null>(null)
@@ -52,28 +57,13 @@ export function MistakeDetailPage() {
   const [attemptNotes, setAttemptNotes] = useState('')
   const rawPracticeRecords = useLiveQuery(() => practiceRecordRepository.getAll(), [])
 
-  const practiceStats = useMemo(() => {
-    if (!mistake) return null
-    const practiceRecords = rawPracticeRecords ?? []
-    let correct = 0, total = 0, totalMs = 0
-    for (const record of practiceRecords) {
-      for (let i = 0; i < record.questionIds.length; i++) {
-        if (record.questionIds[i] !== mistake.id) continue
-        const result = record.results[i]
-        if (!result) continue
-        total++
-        if (result.correct) correct++
-        totalMs += result.timeMs || 0
-      }
-    }
-    if (total === 0) return null
-    return { correct, total, avgMs: totalMs / total }
-  }, [rawPracticeRecords, mistake])
+  const practiceStats = useMemo(() => id ? practiceStatsById(rawPracticeRecords ?? []).get(id) : undefined,
+    [rawPracticeRecords, id])
 
   const localStem = stemDraft ?? mistake?.questionStem ?? ''
   const localCorrect = correctDraft ?? mistake?.correctAnswer ?? ''
   const localMy = myDraft ?? mistake?.myAnswer ?? ''
-  const isDirty = stemDraft !== null || correctDraft !== null || myDraft !== null
+  const isDirty = pointDraft !== null || stemDraft !== null || correctDraft !== null || myDraft !== null
 
   const [notesDraft, setNotesDraft] = useState<string | null>(null)
   const [notesSaving, setNotesSaving] = useState(false)
@@ -89,7 +79,7 @@ export function MistakeDetailPage() {
       setNotesDraft(null)
       setNotesSaved(true)
       setTimeout(() => setNotesSaved(false), 2000)
-    } catch { /* ignore */ }
+    } catch { window.alert('笔记未保存，请重试') }
     setNotesSaving(false)
   }
 
@@ -112,28 +102,12 @@ export function MistakeDetailPage() {
     return () => window.removeEventListener('beforeunload', handler)
   }, [isDirty])
 
-  /** 把 DiagnosisResult 转为 QuickDiagnosis */
-  function toQuickDiag(result: DiagnosisResult): QuickDiagnosis {
-    return {
-      aiAnswer: result.aiAnswer,
-      aiCorrect: result.aiCorrect,
-      difficulty: result.difficulty,
-      examPoint: result.examPoint,
-      keyDifferentiator: result.keyDifferentiator,
-      solution: result.solution,
-      traps: result.traps,
-      userErrorStep: result.userErrorStep,
-      rootCause: result.rootCause,
-      fix: result.fix,
-      analyzedAt: new Date(),
-      step1Solution: result.step1Solution,
-      step1RootCause: result.step1RootCause,
-      step1AiAnswer: result.step1AiAnswer,
-    }
-  }
-
   async function handleDiagnose() {
-    if (!mistake || !mistake.questionStem || !mistake.correctAnswer) return
+    if (isDirty) { setDiagError('请先保存题干和答案的修改'); return }
+    if (!mistake?.questionStem?.trim() || !mistake.correctAnswer?.trim()) {
+      setDiagError('请先补全题干和正确答案')
+      return
+    }
     const diagModel = localStorage.getItem('diag_model') || 'qwen'
     const apiKey = localStorage.getItem(diagModel === 'deepseek' ? 'deepseek_key' : 'dashscope_key')
     if (!apiKey) { setDiagError('请先在设置页填写 API Key'); return }
@@ -146,7 +120,7 @@ export function MistakeDetailPage() {
         ? await deepseekDiagnose(mistake.questionStem, mistake.correctAnswer, mistake.myAnswer, modName, apiKey, diagStyle, dsModelName)
         : await qwenDiagnose(mistake.questionStem, mistake.correctAnswer, mistake.myAnswer, modName, apiKey, diagStyle)
       const diag = toQuickDiag(result)
-      await update(mistake.id, { quickDiagnosis: diag })
+      await mistakeRepository.saveDiagnosis(mistake, diag)
       const nextList = [...diagResults, diag]
       setSessionDiags({ mistakeId: mistake.id, list: nextList })
       setSelectedDiag(nextList.length - 1)
@@ -159,7 +133,11 @@ export function MistakeDetailPage() {
 
   /** 用户手动触发纠正分析（已知正确答案后重分析） */
   async function handleStep1b() {
-    if (!mistake || !mistake.questionStem || !mistake.correctAnswer) return
+    if (isDirty) { setDiagError('请先保存题干和答案的修改'); return }
+    if (!mistake?.questionStem?.trim() || !mistake.correctAnswer?.trim()) {
+      setDiagError('请先补全题干和正确答案')
+      return
+    }
     const diagModel = localStorage.getItem('diag_model') || 'qwen'
     const apiKey = localStorage.getItem(diagModel === 'deepseek' ? 'deepseek_key' : 'dashscope_key')
     if (!apiKey) { setDiagError('请先在设置页填写 API Key'); return }
@@ -172,11 +150,11 @@ export function MistakeDetailPage() {
         ? await deepseekDiagnoseStep1b(mistake.questionStem, mistake.correctAnswer, mistake.myAnswer, modName, apiKey, diagStyle, dsModelName)
         : await qwenDiagnoseStep1b(mistake.questionStem, mistake.correctAnswer, mistake.myAnswer, modName, apiKey, diagStyle)
       const diag = toQuickDiag(result)
+      await mistakeRepository.saveDiagnosis(mistake, diag)
       const nextList = [...diagResults, diag]
       setSessionDiags({ mistakeId: mistake.id, list: nextList })
       setSelectedDiag(nextList.length - 1)
       setExpandAi(true)
-      await update(mistake.id, { quickDiagnosis: diag })
     } catch (err) {
       setDiagError(err instanceof Error ? err.message : '纠正分析失败')
     }
@@ -197,15 +175,28 @@ export function MistakeDetailPage() {
   async function handleSave() {
     if (!mistake || !isDirty) return
     setSaving(true)
-    await update(mistake.id, {
-      questionStem: localStem || undefined,
-      correctAnswer: localCorrect || undefined,
-      myAnswer: localMy || undefined,
-    })
+    const changed = localStem !== (mistake.questionStem ?? '') ||
+      localCorrect !== (mistake.correctAnswer ?? '') || localMy !== (mistake.myAnswer ?? '')
+    try {
+      await update(mistake.id, {
+        ...(changed ? { quickDiagnosis: undefined } : {}),
+        ...(pointDraft !== null ? { knowledgePoint: pointDraft.trim() } : {}),
+        questionStem: localStem.trim() || undefined,
+        correctAnswer: localCorrect.trim() || undefined,
+        myAnswer: localMy.trim() || undefined,
+      })
+    } catch {
+      window.alert('保存失败，草稿已保留，请重试')
+      return
+    } finally {
+      setSaving(false)
+    }
+    if (changed) { setSessionDiags(null); setSelectedDiag(0) }
+    setPointDraft(null)
+    setEditingStem(false)
     setStemDraft(null)
     setCorrectDraft(null)
     setMyDraft(null)
-    setSaving(false)
     setSavedMsg('已保存')
     setTimeout(() => setSavedMsg(''), 1500)
   }
@@ -228,11 +219,14 @@ export function MistakeDetailPage() {
     const input: UpdateMistakeInput = {
       entryType: EntryType.PHOTO,
       questionStem: result.questionStem || undefined,
-      correctAnswer: result.correctAnswer || undefined,
-      knowledgePoint: result.knowledgePoint || undefined,
-      subCategory: result.subCategory || undefined,
+      correctAnswer: result.correctAnswer || mistake!.correctAnswer,
+      knowledgePoint: result.knowledgePoint || mistake!.knowledgePoint,
+      subCategory: result.subCategory || mistake!.subCategory,
+      quickDiagnosis: undefined,
     }
     await update(mistake!.id, input)
+    setSessionDiags(null)
+    setSelectedDiag(0)
     setShowCamera(false)
   }
 
@@ -251,6 +245,7 @@ export function MistakeDetailPage() {
     setShowAddAttempt(false)
   }
 
+  const insight = insightOf(mistake)
   const hasAiAnalysis = diagResults.length > 0
   const attempts = mistake.improvementAttempts ?? []
 
@@ -298,7 +293,14 @@ export function MistakeDetailPage() {
           <div className="grid grid-cols-3 gap-1.5 mb-4 p-3 bg-paper-card border border-rule rounded-lg animate-fade-in">
             {ALL_MODULES.map(m => (
               <button key={m}
-                onClick={() => { update(mistake.id, { module: m }); setEditField(null) }}
+                onClick={async () => {
+                  if (mistake.module !== m) {
+                    await update(mistake.id, { module: m, quickDiagnosis: undefined, judgmentSubType: undefined })
+                    setSessionDiags(null)
+                    setSelectedDiag(0)
+                  }
+                  setEditField(null)
+                }}
                 className={cn(
                   'px-1.5 py-2 rounded-md text-xs font-medium border transition-colors truncate',
                   mistake.module === m
@@ -360,7 +362,12 @@ export function MistakeDetailPage() {
 
         <h2 className="font-serif-cn text-xl font-bold text-ink leading-snug mb-1">
           {mistake.knowledgePoint || '未标注知识点'}
+          <button className="text-[11px] text-indigoSeal ml-2" onClick={() => setPointDraft(mistake.knowledgePoint ?? '')}>编辑考点</button>
         </h2>
+        {pointDraft !== null && (
+          <input autoFocus aria-label="知识点" value={pointDraft} onChange={e => setPointDraft(e.target.value)}
+            className="w-full border border-rule rounded-md bg-paper-card text-sm px-3 py-2 my-2" />
+        )}
         {mistake.subCategory && (
           <p className="text-xs text-ink-muted mb-2">{mistake.subCategory}</p>
         )}
@@ -394,6 +401,12 @@ export function MistakeDetailPage() {
         </div>
       </section>
 
+      <OriginalImage id={mistake.originalId} more={mistake.extraOriginalIds} />
+      {insight && <div className="border-l-2 border-indigoSeal pl-3 text-xs space-y-1 leading-relaxed">
+        <strong>AI 初步归因 · {insight.tag}</strong>
+        <p>{insight.cause}</p>
+        <p className="text-pine">{insight.action}</p>
+      </div>}
       {/* 题目内容 */}
       <section className="pb-5 border-b border-rule">
         <div className="flex items-baseline justify-between mb-2.5">
@@ -409,7 +422,7 @@ export function MistakeDetailPage() {
             <textarea value={localStem} rows={2}
               ref={el => { if (el) requestAnimationFrame(() => { el.style.height = 'auto'; el.style.height = el.scrollHeight + 'px' }) }}
               onInput={e => { setStemDraft(e.currentTarget.value); e.currentTarget.style.height = 'auto'; e.currentTarget.style.height = e.currentTarget.scrollHeight + 'px' }}
-              onBlur={() => setEditingStem(false)}
+              onBlur={() => { if (!isDirty) setEditingStem(false) }}
               onFocus={() => setEditingStem(true)}
               placeholder="点击输入题目原文..."
               className="w-full px-3 py-2.5 rounded-lg border border-rule text-sm text-ink focus:outline-none focus:border-ink bg-paper-card resize-none overflow-hidden font-serif-cn leading-[1.8]" />
@@ -452,8 +465,11 @@ export function MistakeDetailPage() {
             </div>
           </div>
         </div>
+        {isDirty && mistake.quickDiagnosis && (stemDraft !== null || correctDraft !== null || myDraft !== null) && (
+          <p className="text-xs text-ochre mt-3">更改题干或答案后，旧诊断会随保存清除。</p>
+        )}
         {isDirty && (
-          <button onClick={handleSave} disabled={saving}
+          <button onClick={handleSave} disabled={saving || diagnosing}
             className="mt-3 w-full py-2.5 rounded-lg text-xs font-semibold text-paper bg-ink active:scale-[0.98] flex items-center justify-center gap-1.5">
             <Save size={14} /> {saving ? '保存中...' : '保存题目修改'}
           </button>

@@ -1,3 +1,6 @@
+import { useLiveQuery } from 'dexie-react-hooks'
+import { db } from '../db'
+import { paperTotals } from '../services/paperCore'
 import { useNavigate } from 'react-router-dom'
 import { TrendingUp, TrendingDown, Minus, AlertTriangle, ArrowUpRight, Layers } from 'lucide-react'
 import { useAnalytics } from '../hooks/useAnalytics'
@@ -9,6 +12,7 @@ import { cn } from '../lib/cn'
 import type { WeakPoint } from '../models/analytics'
 
 function TrendIcon({ trend }: { trend: WeakPoint['trend'] }) {
+  if (trend === 'unknown') return <span className="text-[10px] text-ink-muted">样本少</span>
   switch (trend) {
     case 'improving': return <TrendingUp size={13} className="text-pine" />
     case 'worsening': return <TrendingDown size={13} className="text-vermilion" />
@@ -20,6 +24,21 @@ export function AnalyticsPage() {
   const navigate = useNavigate()
   const analytics = useAnalytics()
 
+  const exams = useLiveQuery(async () => {
+    const records = await db.papers.toArray()
+    return { ...paperTotals(records), count: records.length }
+  }, [])
+  const paperSummary = exams?.count ? <button onClick={() => navigate('/inbox?tab=papers')}
+    className="paper-result flex items-center w-full text-left text-xs gap-3">
+    <span className="flex-1">
+      <strong className="block text-base text-indigoSeal font-serif-cn">{exams.total
+        ? `整卷正确率 ${Math.round(1000 * exams.correct / exams.total) / 10}%` : `已归档 ${exams.count} 套试卷`}</strong>
+      <span className="block mt-1 text-ink-muted">{exams.total
+        ? `${exams.complete} 套成绩完整，答对 ${exams.correct} / ${exams.total} 题，含未答。` : '补齐总题数、答错数和未答数后统计。'}与重练分开计算。</span>
+    </span><ArrowUpRight size={16}/>
+  </button> : null
+
+  if (!analytics && paperSummary) return <div>{paperSummary}</div>
   if (!analytics) {
     return (
       <div className="text-center py-16 animate-fade-in">
@@ -65,11 +84,32 @@ export function AnalyticsPage() {
         </button>
       </section>
 
+      {paperSummary}
       {/* 各模块待攻克分布 */}
       <section className="pb-5 border-b border-rule">
         <h2 className="font-serif-cn text-sm font-bold text-ink tracking-[0.06em] mb-3">各科待攻克分布</h2>
         <ModuleBarChart moduleStats={moduleStats} />
       </section>
+
+      {analytics.overallAccuracy !== null && (
+        <section className="pb-5 border-b border-rule">
+          <div className="flex justify-between items-baseline mb-3">
+            <h2 className="font-serif-cn text-sm font-bold text-ink tracking-[0.06em]">重练正确率</h2>
+            <span className="font-serif-cn tabular text-xl text-pine font-bold">{analytics.overallAccuracy}%</span>
+          </div>
+          {moduleStats.filter(m => m.attempted).map(m => (
+            <div key={m.module} className="flex items-center gap-3 py-1 text-xs tabular">
+              <span className="text-ink">{MODULE_SHORT_LABELS[m.module]}</span>
+              <div className="bg-rule flex-1 h-1.5 rounded-full overflow-hidden">
+                <div className="h-full" style={{ backgroundColor: MODULE_COLORS[m.module], width: `${m.accuracyRate}%` }} />
+              </div>
+              <span className="text-ink-muted">{m.correct}/{m.attempted}</span>
+              <span className="font-semibold text-ink w-10 text-right">{m.accuracyRate}%</span>
+            </div>
+          ))}
+          <p className="mt-2 text-[11px] text-ink-muted">按当前题库可对应的历史作答计算，含存疑题，排除未答题。</p>
+        </section>
+      )}
 
       {/* 每周趋势 */}
       {weeklyTrend.length > 0 && (
@@ -82,25 +122,28 @@ export function AnalyticsPage() {
             </div>
           </div>
           <TrendLineChart data={weeklyTrend} />
+          <p className="text-[11px] text-ink-muted">按实际作答周统计复习题数，同题每周计一次。旧题缺少作答明细时按末次复习时间补计。</p>
         </section>
       )}
 
       {/* 错误类型分布 */}
       <section className="pb-5 border-b border-rule">
-        <h2 className="font-serif-cn text-sm font-bold text-ink tracking-[0.06em] mb-2">错因构成</h2>
+        <h2 className="font-serif-cn text-sm font-bold text-ink tracking-[0.06em] mb-2">错因构成 · 不含存疑题</h2>
         <ErrorTypePie data={errorTypeBreakdown} />
       </section>
 
       {/* 薄弱知识点 Top 10 */}
+      {analytics.untaggedCount > 0 && <p className="text-xs text-ink-muted">{analytics.untaggedCount} 道待攻克错题尚未标注考点，暂不排名。</p>}
       {topWeakPoints.length > 0 && (
         <section>
           <div className="flex items-baseline justify-between mb-2">
             <h2 className="font-serif-cn text-sm font-bold text-ink tracking-[0.06em]">薄弱考点排行</h2>
             <span className="text-[11px] text-ink-faint">已排除存疑题</span>
           </div>
+          <p className="text-[11px] text-ink-muted leading-relaxed mb-2">按错题量、近期收录和复错情况排序。箭头对比前后两个 14 天的复错率，每段至少 3 次作答。</p>
           <div className="divide-y divide-rule">
             {topWeakPoints.slice(0, 10).map((wp, index) => (
-              <div key={wp.knowledgePoint} className="flex items-center gap-3 py-2.5">
+              <div key={wp.module + wp.knowledgePoint} className="flex items-center gap-3 py-2.5">
                 <span className={cn(
                   'font-serif-cn tabular w-5 text-center text-sm font-bold shrink-0',
                   index < 3 ? 'text-vermilion' : 'text-ink-faint'
@@ -116,7 +159,7 @@ export function AnalyticsPage() {
                   <p className="text-[11px] text-ink-muted mt-0.5 tabular">
                     <span className="font-medium" style={{ color: MODULE_COLORS[wp.module] }}>{MODULE_SHORT_LABELS[wp.module]}</span>
                     <span className="mx-1.5 text-rule">|</span>
-                    错误 {wp.mistakeCount} 次
+                    错题 {wp.mistakeCount} 道 · {wp.attempts ? `复错 ${wp.wrong}/${wp.attempts}` : '未练'}
                   </p>
                 </div>
                 <div className="flex items-center gap-1.5 shrink-0">

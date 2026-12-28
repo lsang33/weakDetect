@@ -53,6 +53,10 @@ export interface MistakeRecord {
   correctAnswer?: string
   myAnswer?: string
   photoThumbnail?: string
+  originalId?: string
+  extraOriginalIds?: string[]
+  questionNumber?: string
+  insight?: { signature: string; cause: string; action: string; tag: string }
 
   // === 原有 ===
   notes?: string
@@ -75,6 +79,7 @@ export interface MistakeRecord {
   // === 练习相关 ===
   /** 练习累计答错次数 */
   practiceWrongCount?: number
+  correctStreak?: number
   /** 收藏标记（独立于掌握状态） */
   starred?: boolean
 }

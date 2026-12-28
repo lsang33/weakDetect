@@ -1,15 +1,17 @@
-import { useState, useMemo, useSyncExternalStore } from 'react'
-import { useNavigate } from 'react-router-dom'
+import { needsDiagnosis } from '../services/diagnosisCore'
+import { practiceStatsById } from '../services/practice'
+import { useState, useMemo } from 'react'
+import { useLocation, useNavigate } from 'react-router-dom'
 import { useLiveQuery } from 'dexie-react-hooks'
 import { Search, SlidersHorizontal, X, AlertCircle, Star, Download, FileText, ClipboardCopy, Printer, Sparkles, Square, Loader2 } from 'lucide-react'
-import { useMistakes, useCoverage } from '../hooks/useMistakes'
+import { useMistakes } from '../hooks/useMistakes'
 import { ExamModule, ErrorType, MODULE_SHORT_LABELS, ERROR_TYPE_SHORT_LABELS, MODULE_COLORS } from '../lib/constants'
 import { formatDate } from '../lib/dateUtils'
 import { searchMistakes, filterMistakes } from '../services/analyticsService'
 import { cn } from '../lib/cn'
-import { mistakeRepository, practiceRecordRepository } from '../db'
+import { db, mistakeRepository, practiceRecordRepository } from '../db'
 import { downloadTxt, printPdf, copyText } from '../services/exportService'
-import { batchDiagnosisQueue } from '../services/batchDiagnosisQueue'
+import { batchDiagnosisQueue, diagnosisState } from '../services/batchDiagnosisQueue'
 import type { MistakeRecord } from '../models/mistake'
 
 function formatPracticeTime(ms: number): string {
@@ -26,7 +28,7 @@ const ALL_ERROR_TYPES = Object.values(ErrorType)
 
 function MistakeRow({ mistake, stats }: { mistake: MistakeRecord; stats?: { correct: number; total: number; avgMs: number } }) {
   const navigate = useNavigate()
-  const hasAiDiagnosis = !!mistake.quickDiagnosis
+  const hasAiDiagnosis = !needsDiagnosis(mistake)
 
   async function handleStar(e: React.MouseEvent) {
     e.stopPropagation()
@@ -119,42 +121,22 @@ function MistakeRow({ mistake, stats }: { mistake: MistakeRecord; stats?: { corr
 export function MistakeListPage() {
   const navigate = useNavigate()
   const mistakes = useMistakes()
-  const coverage = useCoverage()
+  const coverage = useMemo(() => {
+    const uncoveredIds = mistakes.filter(m => !m.questionStem?.trim()).map(m => m.id)
+    return { total: mistakes.length, covered: mistakes.length - uncoveredIds.length, uncoveredIds }
+  }, [mistakes])
   const rawPracticeRecords = useLiveQuery(() => practiceRecordRepository.getAll(), [])
-  const diagQueue = useSyncExternalStore(batchDiagnosisQueue.subscribe, batchDiagnosisQueue.getSnapshot)
+  const diagQueue = diagnosisState(useLiveQuery(() =>
+    db.jobs.where('kind').equals('deep').sortBy('createdAt'), []) ?? [])
 
-  const pendingDiagnosis = useMemo(
-    () => mistakes.filter(m => !m.quickDiagnosis && Boolean(m.questionStem?.trim()) && Boolean(m.correctAnswer?.trim())),
-    [mistakes],
-  )
-
-  const practiceStats = useMemo(() => {
-    const practiceRecords = rawPracticeRecords ?? []
-    const map = new Map<string, { correct: number; total: number; totalMs: number }>()
-    for (const record of practiceRecords) {
-      for (let i = 0; i < record.questionIds.length; i++) {
-        const qid = record.questionIds[i]
-        const result = record.results[i]
-        if (!result) continue
-        const entry = map.get(qid) || { correct: 0, total: 0, totalMs: 0 }
-        entry.total++
-        if (result.correct) entry.correct++
-        entry.totalMs += result.timeMs || 0
-        map.set(qid, entry)
-      }
-    }
-    const resultMap = new Map<string, { correct: number; total: number; avgMs: number }>()
-    for (const [id, entry] of map) {
-      resultMap.set(id, { correct: entry.correct, total: entry.total, avgMs: entry.totalMs / entry.total })
-    }
-    return resultMap
-  }, [rawPracticeRecords])
+  const initialModule = useLocation().state?.module as ExamModule | undefined
+  const practiceStats = useMemo(() => practiceStatsById(rawPracticeRecords ?? []), [rawPracticeRecords])
 
   const [search, setSearch] = useState('')
   const [showFilters, setShowFilters] = useState(false)
-  const [filterModule, setFilterModule] = useState<ExamModule | undefined>()
+  const [filterModule, setFilterModule] = useState<ExamModule | undefined>(initialModule)
   const [filterErrorType, setFilterErrorType] = useState<ErrorType | undefined>()
-  const [showMastered, setShowMastered] = useState<boolean | undefined>(undefined)
+  const [showMastered, setShowMastered] = useState<boolean | undefined>(initialModule ? false : undefined)
   const [filterNoDiagnosis, setFilterNoDiagnosis] = useState(false)
   const [filterStarred, setFilterStarred] = useState(false)
   const [filterHasNotes, setFilterHasNotes] = useState(false)
@@ -172,7 +154,7 @@ export function MistakeListPage() {
     })
 
     if (filterNoDiagnosis) {
-      result = result.filter(m => !m.quickDiagnosis)
+      result = result.filter(needsDiagnosis)
     }
 
     if (filterStarred) {
@@ -187,8 +169,8 @@ export function MistakeListPage() {
     if (datePreset !== 'all') {
       const now = new Date()
       if (datePreset === 'custom') {
-        const start = dateStart ? new Date(dateStart) : new Date(0)
-        const end = dateEnd ? new Date(dateEnd + 'T23:59:59') : new Date(8640000000000000)
+        const start = dateStart ? new Date(dateStart + 'T00:00:00') : new Date(0)
+        const end = dateEnd ? new Date(dateEnd + 'T23:59:59.999') : new Date(8640000000000000)
         result = result.filter(m => {
           const d = new Date(m.createdAt)
           return d >= start && d <= end
@@ -213,6 +195,7 @@ export function MistakeListPage() {
     return result
   }, [mistakes, search, filterModule, filterErrorType, showMastered, filterNoDiagnosis, filterStarred, filterHasNotes, datePreset, dateStart, dateEnd])
 
+  const pendingDiagnosis = filtered.filter(m => needsDiagnosis(m) && m.questionStem?.trim() && m.correctAnswer?.trim())
   const activeFilterCount = [filterModule, filterErrorType, showMastered !== undefined, filterNoDiagnosis, filterStarred, filterHasNotes, datePreset !== 'all'].filter(Boolean).length
 
   const activeQuickTab = showMastered === false && !filterStarred && !filterHasNotes
@@ -422,8 +405,12 @@ export function MistakeListPage() {
         </div>
       )}
 
+      <div className="flex items-center justify-between text-xs">
+        <button onClick={() => navigate('/batch')} className="text-indigoSeal font-semibold">题量多？用抽样复盘 →</button>
+        <button onClick={() => navigate('/inbox?tab=tasks')} className="text-ink-muted underline">任务中心</button>
+      </div>
       {/* 后台批量 AI 诊断栏 */}
-      {(diagQueue.running || diagQueue.completed > 0 || diagQueue.error || pendingDiagnosis.length > 0) && (
+      {(diagQueue.running || diagQueue.completed > 0 || pendingDiagnosis.length > 0) && (
         <div className="bg-paper-card border border-rule rounded-lg px-3.5 py-2.5 space-y-2 animate-fade-in">
           {diagQueue.running ? (
             <>
@@ -448,15 +435,8 @@ export function MistakeListPage() {
                   style={{ width: `${Math.round((diagQueue.completed / Math.max(diagQueue.total, 1)) * 100)}%` }}
                 />
               </div>
-              <p className="text-[10px] text-ink-faint">切去刷题或看其他页面不影响后台继续诊断</p>
+              <p className="text-[10px] text-ink-faint">刷新后可续跑，前往任务中心查看限额和失败详情</p>
             </>
-          ) : diagQueue.error ? (
-            <div className="flex items-center justify-between gap-2 text-xs">
-              <span className="text-vermilion">{diagQueue.error}</span>
-              <button onClick={() => batchDiagnosisQueue.dismiss()} className="text-ink-faint hover:text-ink shrink-0">
-                <X size={14} />
-              </button>
-            </div>
           ) : diagQueue.completed > 0 ? (
             <div className="flex items-center justify-between gap-2 text-xs tabular">
               <span className="text-pine font-medium">
@@ -466,13 +446,17 @@ export function MistakeListPage() {
                 <X size={14} />
               </button>
             </div>
-          ) : (
+          ) : null}
+          {!diagQueue.running && pendingDiagnosis.length > 0 && (
             <div className="flex items-center justify-between gap-2 text-xs">
               <span className="text-ink-muted tabular">
-                有 <strong className="text-ink">{pendingDiagnosis.length}</strong> 道题待 AI 诊断
+                当前范围有 <strong className="text-ink">{pendingDiagnosis.length}</strong> 道题待深度诊断，每题一次调用
               </span>
               <button
-                onClick={() => batchDiagnosisQueue.start(pendingDiagnosis)}
+                onClick={() => {
+                  if (pendingDiagnosis.length >= 10 && !confirm(`逐题深度诊断将为 ${pendingDiagnosis.length} 道题分别发起请求。只看整体薄弱点可改用快速复盘。继续逐题诊断？`)) return
+                  void batchDiagnosisQueue.start(pendingDiagnosis).catch(() => window.alert('无法加入任务，请检查存储空间'))
+                }}
                 className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-indigoSeal text-paper text-[11px] font-semibold active:scale-[0.98] transition-transform shrink-0"
               >
                 <Sparkles size={12} /> 后台一键诊断

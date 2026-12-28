@@ -1,3 +1,5 @@
+import { mapModule } from '../models/exam'
+import { toQuickDiag } from '../services/diagnosisCore'
 import { useState, useRef, useEffect, useCallback } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { ArrowLeft, Save, Camera, Edit3, RefreshCw, Brain, ChevronUp, ChevronDown } from 'lucide-react'
@@ -18,18 +20,6 @@ import type { OcrResult } from '../services/ocrService'
 import { diagnoseMistake as qwenDiagnose, type DiagnosisResult } from '../services/diagnoseService'
 import { deepseekDiagnose, getDsModelName } from '../services/deepseekService'
 import { MODULE_LABELS as ML } from '../lib/constants'
-
-/** 把 OCR 返回的模块中文名映射到枚举 */
-function mapModule(ocrModule: string): ExamModule {
-  const m = ocrModule.trim()
-  if (m.includes('言语')) return ExamModule.VERBAL
-  if (m.includes('数量')) return ExamModule.QUANTITATIVE
-  if (m.includes('判断')) return ExamModule.JUDGMENT
-  if (m.includes('资料')) return ExamModule.DATA_ANALYSIS
-  if (m.includes('常识')) return ExamModule.COMMON_KNOWLEDGE
-  if (m.includes('政治')) return ExamModule.POLITICAL
-  return ExamModule.JUDGMENT
-}
 
 /** 从资料分析题干中提取前置材料（截去末尾小题与选项） */
 function extractMaterialPrefix(stem: string): string {
@@ -128,6 +118,15 @@ export function MistakeLogPage() {
   const [debugLogs, setDebugLogs] = useState<{ time: string; msg: string; type: 'info' | 'error' | 'success' }[]>([])
   const [showDebug, setShowDebug] = useState(false)
 
+  const revision = useRef(0)
+  function resetDiagnosis() {
+    revision.current++
+    setDiagnoses([])
+    setSelectedDiag(0)
+    setDiagError('')
+    setDiagnosing(false)
+  }
+
   // 全局监听剪贴板粘贴图片（不影响正常文本粘贴）
   useEffect(() => {
     function onPaste(e: ClipboardEvent) {
@@ -166,13 +165,15 @@ export function MistakeLogPage() {
   /** OCR 识别完成后自动填表 */
   function handleOcrResult(result: OcrResult) {
     setEntryType(EntryType.PHOTO)
+    resetDiagnosis()
+    setMyAnswer(result.myAnswer ?? '')
     const retained = retainedMaterialRef.current
     if (retained) {
       const newStem = (result.questionStem || '').trim()
       setQuestionStem(newStem && !newStem.includes(retained.slice(0, 20)) ? `${retained}\n\n${newStem}` : (newStem || retained))
       retainedMaterialRef.current = null
     } else {
-      setModule(mapModule(result.module))
+      setModule(mapModule(result.module) ?? null)
       setQuestionStem(result.questionStem || '')
     }
     setKnowledgePoint(result.knowledgePoint || '')
@@ -224,23 +225,17 @@ export function MistakeLogPage() {
       myAnswer: myAnswer.trim() || undefined,
       notes: notes.trim() || undefined,
       difficulty,
-      quickDiagnosis: diagnoses.length > 0 ? {
-        aiAnswer: diagnoses[selectedDiag].aiAnswer,
-        aiCorrect: diagnoses[selectedDiag].aiCorrect,
-        difficulty: diagnoses[selectedDiag].difficulty,
-        examPoint: diagnoses[selectedDiag].examPoint,
-        keyDifferentiator: diagnoses[selectedDiag].keyDifferentiator,
-        solution: diagnoses[selectedDiag].solution,
-        traps: diagnoses[selectedDiag].traps,
-        userErrorStep: diagnoses[selectedDiag].userErrorStep,
-        rootCause: diagnoses[selectedDiag].rootCause,
-        fix: diagnoses[selectedDiag].fix,
-        analyzedAt: new Date(),
-      } : undefined,
+      quickDiagnosis: diagnoses[selectedDiag] ? toQuickDiag(diagnoses[selectedDiag]) : undefined,
     }
 
-    await create(input)
-    setSaving(false)
+    try {
+      await create(input)
+    } catch {
+      window.alert('收录失败，请检查存储空间后重试')
+      return
+    } finally {
+      setSaving(false)
+    }
 
     if (keepMaterial) {
       const material = extractMaterialPrefix(questionStem)
@@ -251,9 +246,7 @@ export function MistakeLogPage() {
       setKnowledgePoint('')
       setSubCategory('')
       setNotes('')
-      setDiagnoses([])
-      setSelectedDiag(0)
-      setDiagError('')
+      resetDiagnosis()
       setRetainToast('已收录！材料已保留，请继续录入下一道小题')
       setTimeout(() => setRetainToast(''), 3000)
       window.scrollTo({ top: 0, behavior: 'smooth' })
@@ -273,6 +266,9 @@ export function MistakeLogPage() {
         <ArrowLeft size={15} /> 返回
       </button>
 
+      <button onClick={() => navigate('/inbox')} className="w-full rounded-lg px-3 py-2.5 text-left text-xs font-semibold bg-indigoSeal/5 text-indigoSeal">
+        多张截图、整页试卷或 PDF？先存到收件箱 →
+      </button>
       {/* 录入方式 + 题目类型 同行 */}
       <div className="space-y-2.5 pb-4 border-b border-rule">
         <div className="flex gap-2">
@@ -330,6 +326,8 @@ export function MistakeLogPage() {
         )}
         {batchResults && (
           <BatchConfirm
+            questionType={questionType}
+            errorType={errorType}
             results={batchResults}
             failedCount={batchFailedCount}
             onBack={() => { setBatchResults(null); setBatchFailedCount(0) }}
@@ -346,7 +344,7 @@ export function MistakeLogPage() {
           {ALL_MODULES.map(m => (
             <button
               key={m}
-              onClick={() => setModule(m)}
+              onClick={() => { if (m !== module) resetDiagnosis(); setModule(m) }}
               className={cn(
                 'px-1.5 py-2 rounded-md text-xs font-medium border transition-colors truncate',
                 module === m
@@ -473,7 +471,7 @@ export function MistakeLogPage() {
             <textarea
               ref={stemRef}
               value={questionStem}
-              onChange={e => { setQuestionStem(e.target.value); autoResize() }}
+              onChange={e => { resetDiagnosis(); setQuestionStem(e.target.value); autoResize() }}
               placeholder="拍照后自动填充，也可手动粘贴题目原文"
               rows={3}
               className="w-full px-3 py-2 rounded-md border border-rule text-sm text-ink font-serif-cn leading-[1.8] placeholder:font-sans placeholder:text-ink-faint focus:outline-none focus:border-ink bg-paper resize-none overflow-hidden"
@@ -485,22 +483,22 @@ export function MistakeLogPage() {
               <input
                 type="text"
                 value={correctAnswer}
-                onChange={e => setCorrectAnswer(e.target.value)}
+                onChange={e => { resetDiagnosis(); setCorrectAnswer(e.target.value) }}
                 placeholder="例如：B"
                 className="w-full px-3 py-1.5 rounded-md border border-rule text-sm font-bold text-pine focus:outline-none focus:border-pine bg-paper"
               />
-              <QuickChips onPick={setCorrectAnswer} selected={correctAnswer} color="green" />
+              <QuickChips onPick={v => { resetDiagnosis(); setCorrectAnswer(v) }} selected={correctAnswer} color="green" />
             </div>
             <div className="space-y-1.5">
               <label className="block text-xs font-medium text-ink-muted">我的答案</label>
               <input
                 type="text"
                 value={myAnswer}
-                onChange={e => setMyAnswer(e.target.value)}
+                onChange={e => { resetDiagnosis(); setMyAnswer(e.target.value) }}
                 placeholder="例如：C"
                 className="w-full px-3 py-1.5 rounded-md border border-rule text-sm font-bold text-vermilion focus:outline-none focus:border-vermilion bg-paper"
               />
-              <QuickChips onPick={setMyAnswer} selected={myAnswer} color="red" />
+              <QuickChips onPick={v => { resetDiagnosis(); setMyAnswer(v) }} selected={myAnswer} color="red" />
             </div>
           </div>
         </div>
@@ -675,25 +673,26 @@ export function MistakeLogPage() {
               const modelLabel = diagModel === 'deepseek' ? dsModelLabel : 'qwen-max(思考)'
               const styleLabel = { compact: '精炼', detailed: '详细', free: '自由' }[diagStyle] || diagStyle
               addLog(`开始诊断 #${diagnoses.length + 1} [${modelLabel}/${styleLabel}] ${modName}`, 'info')
+              const requestedRevision = revision.current
               const diagnosePromise = diagModel === 'deepseek'
                 ? deepseekDiagnose(questionStem, correctAnswer, myAnswer || undefined, modName, apiKey, diagStyle, dsModelName)
                 : qwenDiagnose(questionStem, correctAnswer, myAnswer || undefined, modName, apiKey, diagStyle)
               diagnosePromise
                 .then(d => {
+                  if (requestedRevision !== revision.current) return
                   setDiagnoses(prev => {
                     setExpandedDiags(ex => new Set([...ex, prev.length]))
                     return [...prev, d]
                   })
                   setDiagnosing(false)
-                  if (d.module && !module) setModule(mapModule(d.module))
+                  if (d.module && !module) setModule(mapModule(d.module) ?? null)
                   if (d.knowledgePoint && !knowledgePoint.trim()) setKnowledgePoint(d.knowledgePoint)
                   if (d.subCategory && !subCategory.trim()) setSubCategory(d.subCategory)
                   const calls = d.step1bCalled ? '2次调用' : '1次调用'
                   addLog(`诊断 #${diagnoses.length + 1} 完成(${calls}) [${modelLabel}/${styleLabel}] AI答案=${d.aiAnswer}`, 'success')
-                  if (d.rawStep1) addLog(`Step1原始(前500字): ${d.rawStep1}`, 'info')
-                  if (d.rawStep1b) addLog(`Step1b原始(前500字): ${d.rawStep1b}`, 'info')
                 })
                 .catch(err => {
+                  if (requestedRevision !== revision.current) return
                   setDiagnosing(false)
                   const msg = err instanceof Error ? err.message : String(err)
                   setDiagError(msg)
@@ -766,7 +765,7 @@ export function MistakeLogPage() {
       <div className="space-y-2">
         <button
           onClick={() => handleSubmit(false)}
-          disabled={!isValid || saving}
+          disabled={!isValid || saving || diagnosing}
           className={cn(
             'w-full py-3 rounded-lg text-[13px] font-semibold tracking-[0.04em] flex items-center justify-center gap-2 transition-all',
             isValid && !saving
@@ -781,7 +780,7 @@ export function MistakeLogPage() {
         {module === ExamModule.DATA_ANALYSIS && questionStem.trim().length > 0 && (
           <button
             onClick={() => handleSubmit(true)}
-            disabled={!isValid || saving}
+            disabled={!isValid || saving || diagnosing}
             className="w-full py-2.5 rounded-lg border border-indigoSeal bg-indigoSeal/10 text-indigoSeal text-xs font-semibold active:scale-[0.98] transition-all disabled:opacity-40"
           >
             保存并保留材料，继续录下一小题

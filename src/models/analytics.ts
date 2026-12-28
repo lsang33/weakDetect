@@ -5,7 +5,9 @@ export interface ModuleStats {
   module: ExamModule
   totalMistakes: number
   masteredCount: number
-  accuracyRate: number
+  accuracyRate: number | null
+  attempted: number
+  correct: number
   weakPoints: WeakPoint[]
   errorTypeBreakdown: Record<ErrorType, number>
 }
@@ -16,8 +18,10 @@ export interface WeakPoint {
   module: ExamModule
   mistakeCount: number
   errorTypes: ErrorType[]
+  attempts: number
+  wrong: number
   lastMistakeDate: Date
-  trend: 'improving' | 'stable' | 'worsening'
+  trend: 'improving' | 'stable' | 'worsening' | 'unknown'
   score: number
 }
 
@@ -34,8 +38,10 @@ export interface AnalyticsSummary {
   totalMistakes: number
   masteredMistakes: number
   activeMistakes: number
-  overallAccuracy: number
+  overallAccuracy: number | null
   moduleStats: ModuleStats[]
+  weakPointCount: number
+  untaggedCount: number
   topWeakPoints: WeakPoint[]
   weeklyTrend: WeeklyTrendPoint[]
   errorTypeBreakdown: Record<ErrorType, number>
@@ -88,6 +94,13 @@ export interface StatsConfig {
 
 /** 单模块分析报告 */
 export interface ModuleAnalysis {
+  /** 发起请求时的题号顺序。旧报告没有映射，禁止按现在的题库推测。 */
+  questionIds?: string[]
+  signature?: string
+  sampleSize?: number
+  population?: number
+  detailed?: boolean
+  range?: 'all' | '7' | '30'
   id: string
   module: string
   createdAt: Date
@@ -122,11 +135,21 @@ export interface AnalysisCoverage {
   uncoveredIds: string[]
 }
 
-/** 练习记录 — 每次练习完成后保存 */
+export interface PracticeResult {
+  userAnswer: string
+  correct: boolean
+  timeMs: number
+  questionId?: string
+  correctAnswer?: string
+  answeredAt?: Date
+}
+
+/** 刷题逐次保存同一轮，考试交卷一次保存。兼容没有 plannedCount 的旧记录。 */
 export interface PracticeRecord {
   id: string
   questionIds: string[]
-  results: { userAnswer: string; correct: boolean; timeMs: number }[]
+  plannedCount?: number
+  results: PracticeResult[]
   mode: 'practice' | 'exam'
   createdAt: Date
 }

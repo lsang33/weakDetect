@@ -1,25 +1,40 @@
+import { useLiveQuery } from 'dexie-react-hooks'
+import { db } from '../db'
 import { useEffect, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { ArrowUpRight, Plus, BookOpen } from 'lucide-react'
-import { useMistakes, useActiveMistakes } from '../hooks/useMistakes'
-import { useAnalytics } from '../hooks/useAnalytics'
+import { useMistakes } from '../hooks/useMistakes'
+import { groupWeakPoints } from '../services/analyticsService'
+import { formatDate, formatRelative } from '../lib/dateUtils'
+import { dailyReview } from '../services/practice'
 import { ALL_MODULES, MODULE_LABELS, MODULE_SHORT_LABELS, MODULE_COLORS, ERROR_TYPE_SHORT_LABELS } from '../lib/constants'
-import { formatRelative } from '../lib/dateUtils'
 import { buildFullBackup } from '../services/backupService'
 import type { ExamModule } from '../models/exam'
 
 export function DashboardPage() {
   const navigate = useNavigate()
+  const inboxCount = useLiveQuery(() => db.inbox.count(), []) ?? 0
+  const paperCount = useLiveQuery(() => db.papers.count(), []) ?? 0
+  const inboxEntry = (<>
+    <button onClick={() => navigate('/inbox')} className="w-full flex items-center justify-between text-xs text-indigoSeal py-3 border-y border-rule mt-4">
+      <span className="font-semibold">收件箱 · 截图与试卷</span>
+      <span>{inboxCount ? `${inboxCount} 页待整理` : '批量导入'} →</span>
+    </button>
+    {paperCount > 0 && <button onClick={() => navigate('/inbox?tab=papers')}
+      className="w-full flex justify-between text-xs text-indigoSeal py-3 border-b border-rule">
+      <span className="font-semibold">试卷库 · 原卷与成绩</span><span>{paperCount} 套 →</span>
+    </button>}
+  </>)
   const mistakes = useMistakes()
-  const activeMistakes = useActiveMistakes()
-  const analytics = useAnalytics()
+  const activeMistakes = mistakes.filter(m => !m.mastered)
+  const due = dailyReview(mistakes).questions.length
 
   const [autoMsg, setAutoMsg] = useState('')
 
   // 自动备份：每天首次打开时触发
   useEffect(() => {
     const lastBackup = localStorage.getItem('lastAutoBackup')
-    const today = new Date().toISOString().slice(0, 10)
+    const today = formatDate(new Date())
     if (lastBackup !== today && mistakes.length >= 3) {
       const timer = setTimeout(async () => {
         try {
@@ -31,7 +46,7 @@ export function DashboardPage() {
           a.click()
           URL.revokeObjectURL(url)
           localStorage.setItem('lastAutoBackup', today)
-          setAutoMsg(`已自动备份（${backup.summary}）到下载目录`)
+          setAutoMsg(`已发起备份下载（${backup.summary}），请核对文件`)
           setTimeout(() => setAutoMsg(''), 4000)
         } catch { /* 静默失败，不影响使用 */ }
       }, 1000)
@@ -42,7 +57,7 @@ export function DashboardPage() {
   const totalMistakes = mistakes.length
   const masteredCount = mistakes.filter(m => m.mastered).length
   const masteredRate = totalMistakes > 0 ? Math.round((masteredCount / totalMistakes) * 100) : 0
-  const weakPointCount = analytics?.topWeakPoints.length ?? 0
+  const weakPointCount = groupWeakPoints(mistakes).groups.size
 
   // 各模块待攻克分布
   const moduleCounts: Record<ExamModule, number> = {
@@ -68,10 +83,10 @@ export function DashboardPage() {
           <BookOpen size={28} strokeWidth={1.6} className="text-ink-muted" />
         </div>
         <h2 className="font-serif-cn text-xl font-bold text-ink tracking-[0.04em] mb-1.5">
-          错题集尚为空白
+          {paperCount ? '已保存 ' + paperCount + ' 套试卷' : '错题集尚为空白'}
         </h2>
         <p className="text-xs text-ink-muted mb-7 leading-relaxed">
-          拍下或录入第一道错题，AI 会帮你拆解错因与薄弱规律
+          {paperCount ? '原卷和成绩已归档。需要复习时，从试卷库挑选错题。' : '拍下或录入第一道错题，AI 会帮你拆解错因与薄弱规律'}
         </p>
         <button
           onClick={() => navigate('/log')}
@@ -79,6 +94,7 @@ export function DashboardPage() {
         >
           <Plus size={16} strokeWidth={2.2} /> 录入第一道错题
         </button>
+        {inboxEntry}
       </div>
     )
   }
@@ -123,7 +139,7 @@ export function DashboardPage() {
             onClick={() => navigate('/review')}
             className="flex-1 bg-ink text-paper px-4 py-3 rounded-lg text-[13px] font-semibold tracking-[0.04em] flex items-center justify-between active:scale-[0.98] transition-transform"
           >
-            <span>开启今日刷题</span>
+            <span>{due ? `今日复习 · ${due} 题` : '开启今日刷题'}</span>
             <ArrowUpRight size={16} strokeWidth={2} />
           </button>
           <button
@@ -135,6 +151,7 @@ export function DashboardPage() {
         </div>
       </section>
 
+      {inboxEntry}
       {/* 各科遗漏（印刷目录式双列） */}
       <section className="py-5 border-b border-rule">
         <div className="flex items-baseline justify-between mb-3">
@@ -150,7 +167,7 @@ export function DashboardPage() {
             return (
               <button
                 key={mod}
-                onClick={() => navigate('/mistakes')}
+                onClick={() => navigate('/mistakes', { state: { module: mod } })}
                 className="flex items-center justify-between py-1.5 border-b border-dashed border-rule text-left group"
               >
                 <span className="flex items-center gap-2 text-[13px] transition-colors group-hover:text-ink" style={{ color: count > 0 ? '#181A1B' : '#9B9890' }}>

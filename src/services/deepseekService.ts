@@ -1,6 +1,6 @@
-import compactPrompt from '../prompts/compact.txt'
-import detailedPrompt from '../prompts/detailed.txt'
-import freePrompt from '../prompts/free.txt'
+import compactPrompt from '../prompts/compact.txt?raw'
+import detailedPrompt from '../prompts/detailed.txt?raw'
+import freePrompt from '../prompts/free.txt?raw'
 import { diagnose, diagnoseStep1b, BASE_SYSTEM, type DiagnosisResult } from './diagnosisCore'
 
 const DS_URL = 'https://api.deepseek.com/v1/chat/completions'
@@ -22,17 +22,18 @@ const SYSTEM_STYLES: Record<string, string> = {
 async function callDS(messages: { role: string; content: string }[], apiKey: string, maxTokens = 3000, model = 'deepseek-v4-pro'): Promise<string> {
   const resp = await fetch(DS_URL, {
     method: 'POST',
+    signal: AbortSignal.timeout(120000),
     headers: { 'Authorization': `Bearer ${apiKey}`, 'Content-Type': 'application/json' },
     body: JSON.stringify({ model, messages, max_tokens: maxTokens, temperature: 0.3 }),
   })
-  if (!resp.ok) { const err = await resp.text(); throw new Error(`DeepSeek API失败(${resp.status}): ${err}`) }
+  if (!resp.ok) { throw new Error(`DeepSeek API失败(${resp.status})`) }
   const data = await resp.json()
   return (data?.choices?.[0]?.message?.content || '').trim()
 }
 
-export async function validateDeepseekKey(apiKey: string): Promise<boolean> {
+export async function validateDeepseekKey(apiKey: string, model = getDsModelName()): Promise<boolean> {
   try {
-    await callDS([{ role: 'user', content: 'hi' }], apiKey, 1)
+    await callDS([{ role: 'user', content: 'hi' }], apiKey, 1, model)
     return true
   } catch {
     return false

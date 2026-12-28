@@ -1,3 +1,6 @@
+import { differenceInCalendarWeeks } from 'date-fns'
+import { isAligned } from './practice'
+import type { PracticeRecord } from '../models/analytics'
 import type { MistakeRecord } from '../models/mistake'
 import type { WeeklyTrendPoint } from '../models/analytics'
 import type { ExamModule, ErrorType } from '../models/exam'
@@ -51,28 +54,36 @@ export function moduleAccuracyRates(
   return rates as Record<ExamModule, number>
 }
 
-/** 生成周趋势数据 */
-export function generateWeeklyTrend(mistakes: MistakeRecord[], weeks: number = 8): WeeklyTrendPoint[] {
-  const trend: WeeklyTrendPoint[] = []
-
-  for (let i = weeks - 1; i >= 0; i--) {
-    const { start, end } = getWeekRange(i)
-    const weekMistakes = mistakes.filter(m => {
-      const d = new Date(m.createdAt)
-      return d >= start && d <= end
-    })
-
-    const reviewed = weekMistakes.filter(m => m.reviewCount > 0).length
-
-    trend.push({
-      weekStart: start,
-      mistakesLogged: weekMistakes.length,
-      mistakesReviewed: reviewed,
-      accuracyRate: 0,
+export function generateWeeklyTrend(mistakes: MistakeRecord[], weeks = 8, records: PracticeRecord[] = []): WeeklyTrendPoint[] {
+  const now = new Date()
+  const index = (date: Date) => weeks - 1 - differenceInCalendarWeeks(now, date, { weekStartsOn: 1 })
+  const buckets = Array.from({ length: weeks }, (_, i) => ({
+    weekStart: getWeekRange(weeks - i - 1).start, logged: 0,
+    reviewed: new Set<string>(), correct: 0, answered: 0,
+  }))
+  for (const m of mistakes) {
+    const created = buckets[index(m.createdAt)]
+    if (created) created.logged++
+    // 老数据可能只有末次复习时间。同题在同一周只计一次。
+    if (m.reviewedAt) buckets[index(m.reviewedAt)]?.reviewed.add(m.id)
+  }
+  for (const record of records) {
+    if (!isAligned(record)) continue
+    record.results.forEach((r, i) => {
+      if (!r.userAnswer) return
+      const week = buckets[index(r.answeredAt ?? record.createdAt)]
+      if (!week) return
+      week.reviewed.add(record.questionIds[i])
+      week.answered++
+      if (r.correct) week.correct++
     })
   }
-
-  return trend
+  return buckets.map(b => ({
+    weekStart: b.weekStart,
+    mistakesLogged: b.logged,
+    mistakesReviewed: b.reviewed.size,
+    accuracyRate: b.answered ? Math.round(b.correct * 100 / b.answered) : 0,
+  }))
 }
 
 /** 趋势判断：比较最近两周的变化 */

@@ -2,6 +2,8 @@ import { useState, useRef, useEffect, useCallback } from 'react'
 import { Camera, Image, Images, X, RefreshCw, Crop, Zap } from 'lucide-react'
 import ReactCrop, { type Crop as CropType } from 'react-image-crop'
 import 'react-image-crop/dist/ReactCrop.css'
+import { withDeviceReader } from '../services/deviceOcr'
+import { extractQuestions } from '../services/localText'
 import { analyzeExamImage, analyzeExamImageBatch, type OcrResult } from '../services/ocrService'
 
 const API_ERR = '请先在设置页填写通义千问 API Key'
@@ -50,14 +52,56 @@ export function CameraCapture({
   const galleryRef = useRef<HTMLInputElement>(null)
   const multiGalleryRef = useRef<HTMLInputElement>(null)
   const cancelMultiRef = useRef(false)
+  const [cloud, setCloud] = useState(false)
+  const local = useRef<AbortController | null>(null)
+  useEffect(() => () => { local.current?.abort() }, [])
+  useEffect(() => () => { if (imgSrc) URL.revokeObjectURL(imgSrc) }, [imgSrc])
+
+  async function readLocal(files: File[], multiple: boolean) {
+    const ctrl = new AbortController()
+    local.current = ctrl
+    setStatus('analyzing')
+    setErrorMsg('')
+    const results: OcrResult[] = []
+    let failures = 0
+    let prefix = ''
+    try {
+      await withDeviceReader(ctrl.signal, s => setProgressText(prefix + s), async read => {
+        for (const [i,file] of files.entries()) {
+          prefix = `${i+1} / ${files.length} · `
+          setProgressText(prefix+'本机识别')
+          const text = await read(file)
+          const { questions } = extractQuestions([{id:'local',text,image:true}])
+          if (!questions.length) { failures++; continue }
+          for (const {draft} of questions) {
+            results.push({ number:draft.number, questionStem:draft.questionStem, correctAnswer:draft.correctAnswer,
+              myAnswer:draft.myAnswer, module:draft.module ?? '', subCategory:'', knowledgePoint:'', difficulty:3 })
+          }
+        }
+      })
+      if (ctrl.signal.aborted) return
+      if (!results.length) throw new Error('未读到清晰的题目，请检查裁切范围或手动填写。')
+      if (onBatchResult && (batchMode || multiple || results.length>1)) {
+        setStatus('idle')
+        onBatchResult(results,failures)
+      } else {
+        if (results.length>1) throw new Error('图片包含多道题，请裁切到需要的一道再试。')
+        setStatus('done')
+        onResult(results[0])
+      }
+    } catch (e) {
+      if (ctrl.signal.aborted) return
+      setStatus('error')
+      setErrorMsg(e instanceof Error ? e.message : '本机处理失败，请重试')
+    } finally {
+      if (local.current === ctrl) {
+        local.current = null
+        setProgressText('')
+      }
+    }
+  }
 
   const openSingleFileForCrop = useCallback((file: File) => {
-    const apiKey = localStorage.getItem('dashscope_key')
-    if (!apiKey) {
-      setStatus('error')
-      setErrorMsg(API_ERR)
-      return
-    }
     rawFileRef.current = file
     setImgSrc(prev => {
       if (prev) URL.revokeObjectURL(prev)
@@ -79,7 +123,7 @@ export function CameraCapture({
   }, [pastedFile, openSingleFileForCrop, onPastedFileConsumed])
 
   function handlePick(ref: React.RefObject<HTMLInputElement | null>) {
-    if (!localStorage.getItem('dashscope_key')) {
+    if (cloud && !localStorage.getItem('dashscope_key')) {
       setStatus('error')
       setErrorMsg(API_ERR)
       return
@@ -98,6 +142,7 @@ export function CameraCapture({
     const files = Array.from(e.target.files || [])
     e.target.value = ''
     if (files.length === 0) return
+    if (!cloud) return readLocal(files, true)
 
     const apiKey = localStorage.getItem('dashscope_key')
     if (!apiKey) {
@@ -146,6 +191,7 @@ export function CameraCapture({
   }
 
   async function runOcrOnFile(file: File) {
+    if (!cloud) return readLocal([file], false)
     const apiKey = localStorage.getItem('dashscope_key')
     if (!apiKey) {
       setStatus('error')
@@ -202,6 +248,8 @@ export function CameraCapture({
   }
 
   function reset() {
+    local.current?.abort()
+    local.current = null
     cancelMultiRef.current = true
     if (imgSrc) URL.revokeObjectURL(imgSrc)
     setStatus('idle')
@@ -222,6 +270,13 @@ export function CameraCapture({
       <input ref={galleryRef} type="file" accept="image/*" onChange={handleFile} className="hidden" />
       <input ref={multiGalleryRef} type="file" accept="image/*" multiple onChange={handleMultiFiles} className="hidden" />
 
+      {(status==='idle' || status==='crop') && <div className="intake space-y-1.5">
+        <div className="flex gap-2 text-xs">
+          <button type="button" className="intake-chip" aria-pressed={!cloud} onClick={() => setCloud(false)}>本机识别</button>
+          <button type="button" className="intake-chip" aria-pressed={cloud} onClick={() => setCloud(true)}>云端识别</button>
+        </div>
+        <p className="text-[11px] text-ink-muted">{cloud ? '所选图片会发送给通义千问，多图选定后直接开始。' : '图片不上传。请校对题干、选项与科目，整卷建议从「收录」保存原件。'}</p>
+      </div>}
       {status === 'idle' && (
         <div className="space-y-2">
           <div className="flex gap-2">
@@ -282,7 +337,7 @@ export function CameraCapture({
 
       {status === 'done' && (
         <div className="py-3 rounded-lg bg-pine/10 border border-pine/30 text-center animate-fade-in">
-          <p className="text-xs text-pine font-semibold">识别完成，表单已自动填写</p>
+          <p className="text-xs text-pine font-semibold">识别完成，请核对自动填写的内容</p>
           <button onClick={reset} className="text-[11px] text-indigoSeal mt-1.5 underline">继续拍下一张</button>
         </div>
       )}

@@ -48,23 +48,23 @@ function generateHtml(mistakes: MistakeRecord[], mode: 'full' | 'exam'): string 
     const body = mode === 'full'
       ? `
         <div class="meta">
-          <span class="module">${moduleLabel}</span>
-          <span class="knowledge">${m.knowledgePoint}</span>
-          <span class="error">${errorLabel}</span>
+          <span class="module">${esc(moduleLabel)}</span>
+          <span class="knowledge">${esc(m.knowledgePoint)}</span>
+          <span class="error">${esc(errorLabel)}</span>
           ${m.starred ? '<span class="star">⭐</span>' : ''}
         </div>
         <div class="stem">${esc(m.questionStem || '(无原文)')}</div>
         <div class="answer">
-          <span class="correct">正确答案：${m.correctAnswer || '?'}</span>
-          ${m.myAnswer ? `<span class="my">我的答案：${m.myAnswer}</span>` : ''}
+          <span class="correct">正确答案：${esc(m.correctAnswer || '?')}</span>
+          ${m.myAnswer ? `<span class="my">我的答案：${esc(m.myAnswer)}</span>` : ''}
         </div>
         ${m.quickDiagnosis?.rootCause ? `<div class="analysis">解析：${esc(m.quickDiagnosis.rootCause)}</div>` : ''}
         ${m.quickDiagnosis?.solution ? `<div class="analysis">方法：${esc(m.quickDiagnosis.solution)}</div>` : ''}
       `
       : `
         <div class="meta">
-          <span class="module">${moduleLabel}</span>
-          <span class="knowledge">${m.knowledgePoint}</span>
+          <span class="module">${esc(moduleLabel)}</span>
+          <span class="knowledge">${esc(m.knowledgePoint)}</span>
         </div>
         <div class="stem">${esc(m.questionStem || '(无原文)')}</div>
         <div class="answer exam-answer">答案：[&emsp;&emsp;&emsp;&emsp;]</div>
@@ -113,7 +113,7 @@ function generateHtml(mistakes: MistakeRecord[], mode: 'full' | 'exam'): string 
 }
 
 function esc(s: string): string {
-  return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+  return String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
 }
 
 /** 下载 TXT */

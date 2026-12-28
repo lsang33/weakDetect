@@ -1,0 +1,43 @@
+{
+  "version": 2,
+  "exportedAt": "2026-12-06T00:00:00.000Z",
+  "mistakes": [
+    {
+      "id": "demo-1",
+      "module": "quantitative",
+      "subCategory": "基础",
+      "errorType": "carelessness",
+      "knowledgePoint": "加法",
+      "entryType": "manual",
+      "questionType": "mistake",
+      "questionStem": "样题1：1+1=?\nA. 2 B. 3",
+      "correctAnswer": "A",
+      "myAnswer": "B",
+      "createdAt": "2026-12-01T08:00:00.000Z",
+      "updatedAt": "2026-12-01T08:00:00.000Z",
+      "reviewCount": 0,
+      "mastered": false
+    },
+    {
+      "id": "demo-2",
+      "module": "quantitative",
+      "subCategory": "基础",
+      "errorType": "carelessness",
+      "knowledgePoint": "加法",
+      "entryType": "manual",
+      "questionType": "mistake",
+      "questionStem": "样题2：2+1=?\nA. 3 B. 4",
+      "correctAnswer": "A",
+      "myAnswer": "B",
+      "createdAt": "2026-12-02T08:00:00.000Z",
+      "updatedAt": "2026-12-02T08:00:00.000Z",
+      "reviewCount": 0,
+      "mastered": false
+    }
+  ],
+  "reviewPlans": [],
+  "analysisReports": [],
+  "moduleAnalyses": [],
+  "practiceSessions": [],
+  "practiceRecords": []
+}

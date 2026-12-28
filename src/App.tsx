@@ -1,15 +1,17 @@
-import { Component, useEffect } from 'react'
+import { Component, lazy, Suspense, useEffect } from 'react'
 import { BrowserRouter, Routes, Route } from 'react-router-dom'
 import { MobileShell } from './components/layout/MobileShell'
 import { DashboardPage } from './pages/DashboardPage'
-import { MistakeLogPage } from './pages/MistakeLogPage'
-import { MistakeListPage } from './pages/MistakeListPage'
-import { MistakeDetailPage } from './pages/MistakeDetailPage'
-import { AnalyticsPage } from './pages/AnalyticsPage'
-import { PracticePage } from './pages/PracticePage'
-import { BatchAnalysisPage } from './pages/BatchAnalysisPage'
-import { SettingsPage } from './pages/SettingsPage'
 import { db } from './db/database'
+
+const InboxPage = lazy(() => import('./pages/InboxPage').then(m => ({ default: m.InboxPage })))
+const AnalyticsPage = lazy(() => import('./pages/AnalyticsPage').then(m => ({ default: m.AnalyticsPage })))
+const PracticePage = lazy(() => import('./pages/PracticePage').then(m => ({ default: m.PracticePage })))
+const BatchAnalysisPage = lazy(() => import('./pages/BatchAnalysisPage').then(m => ({ default: m.BatchAnalysisPage })))
+const SettingsPage = lazy(() => import('./pages/SettingsPage').then(m => ({ default: m.SettingsPage })))
+const MistakeLogPage = lazy(() => import('./pages/MistakeLogPage').then(m => ({ default: m.MistakeLogPage })))
+const MistakeDetailPage = lazy(() => import('./pages/MistakeDetailPage').then(m => ({ default: m.MistakeDetailPage })))
+const MistakeListPage = lazy(() => import('./pages/MistakeListPage').then(m => ({ default: m.MistakeListPage })))
 
 /** 一次性补齐旧数据缺失的 updatedAt */
 function useMigrateUpdatedAt() {
@@ -43,6 +45,7 @@ class ErrorBoundary extends Component<{ children: React.ReactNode }, { error: Er
       return (
         <div style={{ padding: 40, fontFamily: 'monospace', fontSize: 14, color: '#dc2626', background: '#fff', minHeight: '100vh' }}>
           <h2 style={{ fontSize: 18, marginBottom: 12 }}>App Crashed</h2>
+          <a href="/weakDetect/" className="underline">返回概览</a> · <a href="/weakDetect/settings" className="underline">前往备份</a>
           <pre style={{ whiteSpace: 'pre-wrap', wordBreak: 'break-all', background: '#fef2f2', padding: 12, borderRadius: 8, maxHeight: '80vh', overflow: 'auto' }}>
             {this.state.error.message}
             {'\n\n'}
@@ -57,21 +60,30 @@ class ErrorBoundary extends Component<{ children: React.ReactNode }, { error: Er
 
 export default function App() {
   useMigrateUpdatedAt()
+  useEffect(() => {
+    let closed = false
+    let stop: (() => void) | undefined
+    import('./services/worker').then(({ startWorker }) => { if (!closed) stop = startWorker() })
+    return () => { closed = true; stop?.() }
+  }, [])
   return (
     <ErrorBoundary>
       <BrowserRouter basename="/weakDetect">
-        <Routes>
-          <Route element={<MobileShell />}>
-            <Route path="/" element={<DashboardPage />} />
+        <Suspense fallback={<p className="text-center text-sm text-ink-muted py-16">正在加载…</p>}>
+          <Routes>
+            <Route element={<MobileShell />}>
+              <Route path="/" element={<DashboardPage />} />
+              <Route path="/inbox" element={<InboxPage />} />
             <Route path="/log" element={<MistakeLogPage />} />
-            <Route path="/mistakes" element={<MistakeListPage />} />
-            <Route path="/mistakes/:id" element={<MistakeDetailPage />} />
-            <Route path="/analytics" element={<AnalyticsPage />} />
-            <Route path="/review" element={<PracticePage />} />
-            <Route path="/batch" element={<BatchAnalysisPage />} />
-            <Route path="/settings" element={<SettingsPage />} />
-          </Route>
-        </Routes>
+              <Route path="/mistakes" element={<MistakeListPage />} />
+              <Route path="/mistakes/:id" element={<MistakeDetailPage />} />
+              <Route path="/analytics" element={<AnalyticsPage />} />
+              <Route path="/review" element={<PracticePage />} />
+              <Route path="/batch" element={<BatchAnalysisPage />} />
+              <Route path="/settings" element={<SettingsPage />} />
+            </Route>
+          </Routes>
+        </Suspense>
       </BrowserRouter>
     </ErrorBoundary>
   )

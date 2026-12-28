@@ -11,7 +11,7 @@ export function ModuleBarChart({ moduleStats }: ModuleBarChartProps) {
   const data = useMemo(() => {
     return moduleStats.map(ms => ({
       name: MODULE_SHORT_LABELS[ms.module],
-      mistakes: ms.totalMistakes,
+      mistakes: ms.totalMistakes - ms.masteredCount,
       mastered: ms.masteredCount,
       fill: MODULE_COLORS[ms.module],
     }))

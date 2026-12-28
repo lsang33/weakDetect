@@ -1,4 +1,4 @@
-/** 五大考试模块 */
+/** 六大考试模块 */
 export enum ExamModule {
   VERBAL = 'verbal',
   QUANTITATIVE = 'quantitative',
@@ -18,6 +18,7 @@ export enum JudgmentSubType {
 
 /** 错误类型 */
 export enum ErrorType {
+  UNCLASSIFIED = 'unclassified',
   KNOWLEDGE_GAP = 'knowledge_gap',
   CARELESSNESS = 'carelessness',
   TIME_PRESSURE = 'time_pressure',
@@ -69,6 +70,7 @@ export const JUDGMENT_SUB_LABELS: Record<JudgmentSubType, string> = {
 
 /** 错误类型中文标签 */
 export const ERROR_TYPE_LABELS: Record<ErrorType, string> = {
+  [ErrorType.UNCLASSIFIED]: '待归因',
   [ErrorType.KNOWLEDGE_GAP]: '知识点盲区',
   [ErrorType.CARELESSNESS]: '粗心大意',
   [ErrorType.TIME_PRESSURE]: '时间不足',
@@ -77,6 +79,7 @@ export const ERROR_TYPE_LABELS: Record<ErrorType, string> = {
 
 /** 错误类型短标签 */
 export const ERROR_TYPE_SHORT_LABELS: Record<ErrorType, string> = {
+  [ErrorType.UNCLASSIFIED]: '待定',
   [ErrorType.KNOWLEDGE_GAP]: '盲区',
   [ErrorType.CARELESSNESS]: '粗心',
   [ErrorType.TIME_PRESSURE]: '时间',
@@ -105,6 +108,7 @@ export const MODULE_BG_COLORS: Record<ExamModule, string> = {
 
 /** 错误类型颜色映射 */
 export const ERROR_TYPE_COLORS: Record<ErrorType, string> = {
+  [ErrorType.UNCLASSIFIED]: '#6B6E70',
   [ErrorType.KNOWLEDGE_GAP]: '#C93B2B',
   [ErrorType.CARELESSNESS]: '#B4690E',
   [ErrorType.TIME_PRESSURE]: '#1B3B6F',
@@ -139,4 +143,12 @@ export const DIFFICULTY_LABELS: Record<Difficulty, string> = {
   3: '中等',
   4: '较难',
   5: '很难',
+}
+
+/** 模型标签与数据库枚举共用一份映射，无法识别时留给用户确认。 */
+export function mapModule(value: unknown): ExamModule | undefined {
+  if (typeof value !== 'string') return
+  const label = value.trim()
+  return Object.values(ExamModule).find(m =>
+    m === label || MODULE_LABELS[m] === label || MODULE_SHORT_LABELS[m] === label)
 }

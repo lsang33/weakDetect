@@ -1,8 +1,11 @@
+import { useNavigate } from 'react-router-dom'
 import { useState, useMemo } from 'react'
 import { RefreshCw, Clock } from 'lucide-react'
 import { useMistakes } from '../hooks/useMistakes'
 import { useLiveQuery } from 'dexie-react-hooks'
-import { analyzeModule } from '../services/moduleAnalysisService'
+import { db } from '../db/database'
+import { enqueueReport } from '../services/batchDiagnosisQueue'
+import { planBatches, reportSignature, summarizeLocally, insightOf } from '../services/insights'
 import { getDsModelName } from '../services/deepseekService'
 import { moduleAnalysisRepository } from '../db'
 import { ExamModule, MODULE_LABELS, MODULE_COLORS } from '../lib/constants'
@@ -19,7 +22,6 @@ function computeCutoffMs(range: 'all' | '7' | '30'): number | null {
   return Date.now() - parseInt(range, 10) * 86400000
 }
 
-type ModuleAnalysisView = Pick<ModuleAnalysis, 'summary' | 'patterns' | 'perQuestionAnalysis'>
 
 /** 题目弹窗 */
 function QuestionPopup({ mistake, onClose }: { mistake: MistakeRecord | null; onClose: () => void }) {
@@ -51,42 +53,48 @@ function QuestionPopup({ mistake, onClose }: { mistake: MistakeRecord | null; on
   )
 }
 
-function ModuleCard({ module, label, color, stems, analyzed }: {
+function ModuleCard({ module, label, color, stems, reports, byId, range }: {
+  range: 'all' | '7' | '30'
+  byId: Map<string, MistakeRecord>
   module: ExamModule
   label: string
   color: string
   stems: MistakeRecord[]
-  analyzed: ModuleAnalysis | null
+  reports: ModuleAnalysis[]
 }) {
-  const [analyzing, setAnalyzing] = useState(false)
+  const navigate = useNavigate()
+  const [detailed, setDetailed] = useState(false)
+  const job = useLiveQuery(() => db.jobs.get(`report:${module}:${range}`), [module, range])
+  const analyzing = job?.status === 'running' || job?.status === 'waiting'
+  const local = useMemo(() => summarizeLocally(stems), [stems])
+  const batches = useMemo(() => planBatches(stems), [stems])
+  const pending = batches.flat().length
+  const model = getDsModelName()
+  const signature = useMemo(() => reportSignature(stems, model, detailed), [stems, model, detailed])
+  const match = reports.find(r => r.signature === signature)
+  const cached = !!match
+  const [expanded, setExpanded] = useState(false)
+  const [visible, setVisible] = useState(20)
   const [open, setOpen] = useState(false)
-  const [latestResult, setLatestResult] = useState<ModuleAnalysisView | null>(null)
   const [error, setError] = useState('')
   const [popupMistake, setPopupMistake] = useState<MistakeRecord | null>(null)
 
-  const result: ModuleAnalysisView | null = latestResult ?? analyzed
+  const result = match ?? reports.find(r => Boolean(r.detailed) === detailed) ?? reports[0]
 
-  function getMistake(qid: string): MistakeRecord | undefined {
-    const idx = parseInt(qid.replace('#', ''), 10) - 1
-    if (Number.isNaN(idx) || idx < 0 || idx >= stems.length) return undefined
-    return stems[idx]
+  function getMistake(qid: string) {
+    const id = result?.questionIds?.[Number(qid.slice(1)) - 1]
+    return id ? byId.get(id) : undefined
   }
 
   async function handleAnalyze() {
     const apiKey = localStorage.getItem('deepseek_key')
     if (!apiKey) { setError('请先在设置页填写 DeepSeek API Key'); return }
-    setAnalyzing(true)
     setError('')
     try {
-      const dsModelName = getDsModelName()
-      const res = await analyzeModule(stems, label, apiKey, dsModelName)
-      await moduleAnalysisRepository.create({ module, createdAt: new Date(), ...res })
-      setLatestResult(res)
+      await enqueueReport(stems, range, detailed)
       setOpen(true)
-    } catch (e: unknown) {
-      setError(e instanceof Error ? e.message : '分析失败')
-    } finally {
-      setAnalyzing(false)
+    } catch {
+      setError('无法加入队列，请检查存储空间')
     }
   }
 
@@ -106,20 +114,54 @@ function ModuleCard({ module, label, color, stems, analyzed }: {
           )}
           <button
             onClick={handleAnalyze}
-            disabled={analyzing}
+            disabled={analyzing || cached}
             className="text-xs px-3 py-1.5 rounded-md bg-ink text-paper font-semibold disabled:opacity-40"
           >
-            {analyzing ? <RefreshCw size={12} className="inline animate-spin" /> : result ? '重析' : '分析'}
+            {analyzing ? <RefreshCw size={12} className="inline animate-spin" /> : cached ? '已是最新' : result ? '重析' : '分析'}
           </button>
         </div>
       </div>
 
+      <div className="px-4 pb-3 space-y-2 text-xs">
+        <p className="text-ink-muted">高频考点 · {local.ranked.slice(0, 3).map(g => `${g.label} ${g.count}题`).join(' / ')}</p>
+        <div className="flex gap-1 bg-paper rounded-lg p-1">
+          {[false, true].map(mode => <button key={String(mode)} aria-pressed={detailed === mode}
+            onClick={() => { setDetailed(mode); setError('') }} disabled={analyzing}
+            className={cn('flex-1 py-2 rounded-md', detailed === mode && 'bg-ink text-paper font-semibold')}>
+            {mode ? '逐题归因 + 复盘' : '快速复盘'}
+          </button>)}
+        </div>
+        <p className="leading-relaxed text-ink-muted">
+          {detailed && `复用 ${stems.length - pending} 题，新增 ${pending} 题分 ${batches.length} 批。`}
+          统计全部 {stems.length} 题，选取 {local.samples.length} 题举例。预计 {cached ? 0 : 1 + (detailed ? batches.length : 0)} 次请求
+        </p>
+        {job && (analyzing || job.status === 'failed') && (
+          <button className="text-indigoSeal underline text-left" onClick={() => navigate('/inbox?tab=tasks')}>
+            {job.status === 'failed' ? job.error : `已完成 ${job.done}/${job.total} 步`} · 任务中心 →
+          </button>
+        )}
+        {detailed && <details onToggle={e => setExpanded(e.currentTarget.open)}>
+          <summary className="cursor-pointer text-indigoSeal">已有逐题归因（{stems.length - pending}）</summary>
+          {expanded && stems.filter(m => insightOf(m) || m.quickDiagnosis?.rootCause).slice(0, visible).map(m => {
+            const note = insightOf(m)
+            const reason = note?.cause || m.quickDiagnosis?.rootCause
+            return reason && <button className="w-full text-left py-2 border-b border-rule leading-relaxed" key={m.id} onClick={() => setPopupMistake(m)}>
+              <span className="text-ink-muted block truncate">{m.questionStem}</span>
+              {note?.tag || '单题诊断'} · {reason} {note?.action || m.quickDiagnosis?.fix}
+            </button>
+          })}
+          {stems.length - pending > visible && <button className="py-2 text-indigoSeal" onClick={() => setVisible(v => v + 20)}>显示更多归因</button>}
+        </details>}
+      </div>
       {popupMistake && <QuestionPopup mistake={popupMistake} onClose={() => setPopupMistake(null)} />}
-      {analyzing && <p className="px-4 pb-3 text-xs text-indigoSeal animate-pulse">正在跨题聚类分析...</p>}
+      {analyzing && <p className="px-4 pb-3 text-xs text-indigoSeal animate-pulse">后台处理中，离开此页后可继续。</p>}
       {error && <p className="px-4 pb-3 text-xs text-vermilion">{error}</p>}
 
       {open && result && (
         <div className="px-4 pb-4 space-y-3 border-t border-rule pt-3 animate-fade-in">
+          <p className="text-[11px] text-ink-muted">
+            {formatDate(result.createdAt)} · {result.detailed ? '逐题复盘' : '抽样复盘'} · {result.questionIds ? `共 ${result.population ?? result.questionIds.length} 题 · ${result.questionIds.length} 道代表题` : '旧报告未保存题目关联，请重新分析'}
+          </p>
           <p className="text-xs text-ink font-medium leading-relaxed">{result.summary}</p>
           <div className="space-y-2.5">
             {result.patterns.map((p, i) => (
@@ -135,6 +177,8 @@ function ModuleCard({ module, label, color, stems, analyzed }: {
                     return (
                       <button
                         key={qid}
+                        disabled={!m}
+                        title={m ? '查看原题' : '无可靠题号映射或题目已删除'}
                         onClick={() => m && setPopupMistake(m)}
                         className="text-[10px] px-1.5 py-0.5 rounded border border-rule bg-paper text-ink-muted hover:border-ink hover:text-ink cursor-pointer tabular"
                       >
@@ -149,7 +193,7 @@ function ModuleCard({ module, label, color, stems, analyzed }: {
           </div>
           {Object.keys(result.perQuestionAnalysis).length > 0 && (
             <details className="pt-2 border-t border-dashed border-rule">
-              <summary className="text-xs text-ink-muted cursor-pointer">逐题归因 ({Object.keys(result.perQuestionAnalysis).length})</summary>
+              <summary className="text-xs text-ink-muted cursor-pointer">代表题归因 ({Object.keys(result.perQuestionAnalysis).length})</summary>
               <div className="mt-2 space-y-1">
                 {Object.entries(result.perQuestionAnalysis).map(([qid, txt]) => {
                   const m = getMistake(qid)
@@ -177,6 +221,7 @@ function ModuleCard({ module, label, color, stems, analyzed }: {
 export function BatchAnalysisPage() {
   const mistakes = useMistakes()
 
+  const byId = useMemo(() => new Map(mistakes.map(q => [q.id, q])), [mistakes])
   const [timeRange, setTimeRange] = useState<'all' | '7' | '30'>('all')
   const [cutoffMs, setCutoffMs] = useState<number | null>(null)
   const [popupHistory, setPopupHistory] = useState<ModuleAnalysis | null>(null)
@@ -188,28 +233,29 @@ export function BatchAnalysisPage() {
   }
 
   const filtered = useMemo(() => {
-    if (cutoffMs === null) return mistakes
-    return mistakes.filter(m => new Date(m.createdAt).getTime() >= cutoffMs)
+    return mistakes.filter(m => !m.mastered && m.questionType !== 'doubtful' &&
+      (cutoffMs === null || new Date(m.createdAt).getTime() >= cutoffMs))
   }, [mistakes, cutoffMs])
 
   const moduleAnalyses = useMemo(() => rawModuleAnalyses ?? [], [rawModuleAnalyses])
 
   const perModule = useMemo(() => {
-    const map: Record<string, { mistakes: MistakeRecord[]; stems: MistakeRecord[]; analyzed: ModuleAnalysis | null }> = {}
+    const map: Record<string, { mistakes: MistakeRecord[]; stems: MistakeRecord[]; reports: ModuleAnalysis[] }> = {}
     for (const m of ALL_MODULES) {
       const moduleMistakes = filtered.filter(mm => mm.module === m)
       const stems = moduleMistakes.filter(mm => Boolean(mm.questionStem?.trim()))
-      const analyzed = moduleAnalyses.find(ma => ma.module === m) ?? null
-      map[m] = { mistakes: moduleMistakes, stems, analyzed }
+      const reports = moduleAnalyses.filter(ma => ma.module === m && (ma.range ?? 'all') === timeRange)
+      map[m] = { mistakes: moduleMistakes, stems, reports }
     }
     return map
-  }, [filtered, moduleAnalyses])
+  }, [filtered, moduleAnalyses, timeRange])
 
   const totalStems = filtered.filter(m => Boolean(m.questionStem?.trim())).length
   const totalAll = filtered.length
 
   return (
     <div className="space-y-4 animate-fade-in pb-4">
+      <div className="text-xs leading-relaxed text-ink-muted">快速复盘只发统计摘要和最多 10 道代表题。逐题模式会额外发送尚未归因的题目，每批最多 8 道。AI 错因供核对。</div>
       {/* 时间范围筛选 */}
       <section className="pb-4 border-b border-rule space-y-3">
         <div className="flex gap-2">
@@ -231,7 +277,7 @@ export function BatchAnalysisPage() {
           ))}
         </div>
         <div className="text-xs text-ink-muted space-y-1 tabular">
-          <p>范围内共 <strong className="text-ink">{totalAll}</strong> 题，含原文可分析 <strong className="text-indigoSeal">{totalStems}</strong> 题（单科满 3 题开启分析）</p>
+          <p>已排除存疑和已掌握题。范围内共 <strong className="text-ink">{totalAll}</strong> 题，含原文可分析 <strong className="text-indigoSeal">{totalStems}</strong> 题（单科满 3 题开启分析）</p>
           <p className="text-[11px] text-ink-faint">
             {ALL_MODULES.filter(m => perModule[m]?.mistakes.length > 0).map(m => `${MODULE_LABELS[m]} ${perModule[m]?.mistakes.length || 0}`).join(' · ')}
           </p>
@@ -240,17 +286,22 @@ export function BatchAnalysisPage() {
 
       {/* 模块列表 */}
       <div className="space-y-2.5">
+        {!ALL_MODULES.some(m => perModule[m].stems.length >= 3) && (
+          <p className="text-ink-muted text-sm text-center py-6">当前还没有满足 3 道原题的科目，可调整时间范围。</p>
+        )}
         {ALL_MODULES.map(m => {
           const data = perModule[m]
           if (!data || data.stems.length < 3) return null
           return (
             <ModuleCard
-              key={m}
+              key={m + timeRange}
+              range={timeRange}
+              byId={byId}
               module={m}
               label={MODULE_LABELS[m]}
               color={MODULE_COLORS[m]}
               stems={data.stems}
-              analyzed={data.analyzed}
+              reports={data.reports}
             />
           )
         })}
