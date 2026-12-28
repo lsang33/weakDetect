@@ -1,4 +1,5 @@
 import { defineConfig } from 'vite'
+import { version } from './package.json'
 import react from '@vitejs/plugin-react'
 import { VitePWA } from 'vite-plugin-pwa'
 import { copyFileSync, readFileSync } from 'fs'
@@ -53,6 +54,9 @@ export default defineConfig({
     offlineOcr(),
     {
       name: 'build-extras',
+      transformIndexHtml() {
+        return [{ tag: 'meta', attrs: { name: 'weakdetect-version', content: version }, injectTo: 'head' }]
+      },
       writeBundle(options) {
         const dir = options.dir ?? resolve(__dirname, 'dist')
         copyFileSync(resolve(dir, 'index.html'), resolve(dir, '404.html'))

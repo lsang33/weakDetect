@@ -2,6 +2,18 @@
 
 [交接首页](../HANDOVER.md) · [业务与源码](architecture.md) · [数据与指标](data-and-metrics.md)
 
+## 2026-12-28 · 1.4.1 应用更新
+
+旧版本在安装过程中固定等待 500 毫秒便刷新。新版等待工作线程激活并接管，再比较线上入口、当前受控入口和页面实际加载的入口。查询线上版本时使用独立的 `wd_update` 参数，Workbox 配置需保留该参数以避开预缓存。页面离开设置后取消本次等待。
+
+用隔离的 Chromium 和 WebKit 验证慢速安装、后台更新后仍运行旧代码、安装失败重试、网络异常后检查同一版本及中途离开设置。每个引擎均通过 5 项。额外用 Chromium 将旧部署 `61a37ce` 和 `e6e61be` 分别切换到 1.4.1，验证安装结束后手动刷新、版本检查及断网重开。未用用户的题库或真机测试。
+
+```bash
+export WEAKDETECT_BUILD=releases.local/weakDetect-1.4.1
+python3 tests/pwa_update.py
+ENGINE=webkit python3 tests/pwa_update.py
+```
+
 ## 2026-12-27 本地修复版验收
 
 在 `c138da6` 基础上修复。下半部分保留旧版复现记录，用于以后防止问题重新出现。常规回归采用合成样本，1.4 另用本地公基模考卷验证版面。

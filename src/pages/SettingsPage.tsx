@@ -1,7 +1,9 @@
+import { AppUpdate } from '../components/AppUpdate'
+import { currentVersion } from '../services/appUpdate'
 import { useState } from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
 import { mergeBackup, parseBackup, tableNames, type Backup } from '../services/importService'
-import { Download, Upload, Trash2, Info, Key, Eye, EyeOff, Save, CheckCircle, XCircle, Loader2, FileText, Share2, RefreshCw } from 'lucide-react'
+import { Download, Upload, Trash2, Info, Key, Eye, EyeOff, Save, CheckCircle, XCircle, Loader2, FileText, Share2 } from 'lucide-react'
 import { useMistakes } from '../hooks/useMistakes'
 import { db } from '../db/database'
 import { MODULE_LABELS } from '../lib/constants'
@@ -165,55 +167,10 @@ export function SettingsPage() {
   const mistakes = useMistakes()
   const [message, setMessage] = useState('')
   const [sharing, setSharing] = useState(false)
-  const [checking, setChecking] = useState(false)
   const [importPreview, setImportPreview] = useState<{
     data: Backup
     rows: Awaited<ReturnType<typeof mergeBackup>>
   } | null>(null)
-
-  async function handleCheckUpdate() {
-    setChecking(true)
-    setMessage('')
-    try {
-      if (!navigator.serviceWorker) {
-        setMessage('⚠️ 当前浏览器不支持 Service Worker')
-        return
-      }
-      const reg = await navigator.serviceWorker.getRegistration()
-      if (!reg) {
-        setMessage('⚠️ 当前未安装 PWA，无需更新')
-        return
-      }
-      await reg.update()
-      // 等 SW 下载完成，移动网络可能较慢
-      const hasUpdate = await new Promise<boolean>(resolve => {
-        if (reg.waiting) return resolve(true)
-        if (reg.installing) return resolve(true)
-        reg.addEventListener('updatefound', () => {
-          // 新 SW 开始安装，定期检查是否安装完成
-          const check = setInterval(() => {
-            if (reg.waiting) { clearInterval(check); resolve(true) }
-          }, 500)
-          // 最多再等 10 秒
-          setTimeout(() => { clearInterval(check); resolve(false) }, 10000)
-        }, { once: true })
-        // 没有 updatefound，5 秒后判断无更新
-        setTimeout(() => resolve(false), 5000)
-      })
-      if (hasUpdate) {
-        reg.waiting?.postMessage({ type: 'SKIP_WAITING' })
-        setMessage('✅ 发现新版本，即将刷新...')
-        setTimeout(() => window.location.reload(), 500)
-      } else {
-        setMessage('✅ 已是最新版本')
-      }
-    } catch {
-      setMessage('❌ 检查更新失败')
-    } finally {
-      setChecking(false)
-      setTimeout(() => setMessage(''), 3000)
-    }
-  }
 
   const paperCount = useLiveQuery(() => db.papers.count(), []) ?? 0
   const originalCount = useLiveQuery(() => db.originals.count(), []) ?? 0
@@ -391,14 +348,7 @@ export function SettingsPage() {
             <Upload size={16} className="text-pine" />
             增量导入合并（JSON）
           </button>
-          <button
-            onClick={handleCheckUpdate}
-            disabled={checking}
-            className="w-full flex items-center gap-3 py-3 text-xs font-medium text-ink hover:bg-paper-deep/50 disabled:opacity-50 px-1 transition-colors"
-          >
-            {checking ? <Loader2 size={16} className="text-indigoSeal animate-spin" /> : <RefreshCw size={16} className="text-indigoSeal" />}
-            检查应用更新
-          </button>
+          <AppUpdate />
           <button
             onClick={handleExportPrint}
             className="w-full flex items-center gap-3 py-3 text-xs font-medium text-ink hover:bg-paper-deep/50 px-1 transition-colors"
@@ -470,7 +420,7 @@ export function SettingsPage() {
 
       {/* 关于 */}
       <section className="text-xs text-ink-faint leading-relaxed space-y-1">
-        <p className="font-serif-cn font-bold text-ink-muted">错题集 · v1.4</p>
+        <p className="font-serif-cn font-bold text-ink-muted">错题集 · v{currentVersion}</p>
         <p>题库由浏览器本地保存，离线可查看和练习，AI 服务需要网络。</p>
         <p className="tabular text-[11px]">构建时间：{typeof __BUILD_TIME__ === 'string' && __BUILD_TIME__ !== 'undefined' ? __BUILD_TIME__ : new Date().toLocaleString('zh-CN', { timeZone: 'Asia/Shanghai' })}</p>
       </section>
