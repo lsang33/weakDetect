@@ -1,3 +1,4 @@
+import type { BankContent } from '../models/bank'
 import { imageBlob } from '../db/originals'
 import { formatDate } from '../lib/dateUtils'
 import { db } from '../db/database'
@@ -20,7 +21,7 @@ function encode(image: Blob) {
 
 /** 逐图编码，避免一次拼接全部原图字符串。恢复时不带入任务授权。 */
 export async function buildFullBackup(filePrefix = '错题分析备份'): Promise<BackupPayload> {
-  const [mistakesData, plansData, reportsData, moduleAnalysesData, sessionsData, recordsData, inbox, originals, papers] =
+  const [mistakesData, plansData, reportsData, moduleAnalysesData, sessionsData, recordsData, inbox, originals, papers, questions, books, drafts, attempts] =
     await db.transaction('r', db.tables, () => Promise.all([
       db.mistakes.toArray(),
       db.reviewPlans.toArray(),
@@ -37,10 +38,26 @@ export async function buildFullBackup(filePrefix = '错题分析备份'): Promis
         return items
       })(),
       db.papers.toArray(),
+      (async () => {
+        const items:(BankContent & {id:string;createdAt:Date})[]=[]
+        await db.bankQuestions.each(({id,createdAt,material,stem,kind,options,answer,analysis,topic,module})=>{
+          items.push({id,createdAt,material,stem,kind,options,answer,analysis,topic,module})
+        })
+        return items
+      })(),
+      db.bankBooks.toArray(),
+      db.bankDrafts.toArray(),
+      db.bankAttempts.toArray(),
     ]))
 
+  const hasEntryData=attempts.length || drafts.some(d=>d.rows.some(r=>r.register||r.section||r.marks)) ||
+    books.some(b=>b.refs.some(r=>r.key || r.section || r.marks))
   const json = JSON.stringify({
-    version: 4,
+    version: hasEntryData ? 6 : questions.length || books.length || drafts.length ? 5 : 4,
+    bankAttempts: attempts,
+    bankQuestions: questions,
+    bankBooks: books,
+    bankDrafts: drafts,
     papers,
     inbox,
     exportedAt: new Date().toISOString(),
@@ -62,6 +79,9 @@ export async function buildFullBackup(filePrefix = '错题分析备份'): Promis
   const today = formatDate(new Date())
   const fileName = `${filePrefix}_${today}.json`
   const parts = [`${mistakesData.length} 条错题`]
+  if (questions.length) parts.push(`${questions.length} 道题库题目`)
+  if (attempts.length) parts.push(`${attempts.length} 条作答记录`)
+  if (drafts.length) parts.push(`${drafts.length} 份校对草稿`)
   if (papers.length) parts.push(`${papers.length} 套试卷`)
   if (originals.length) parts.push(`${originals.length} 份原件`)
   if (recordsData.length) parts.push(`${recordsData.length} 条练习记录`)

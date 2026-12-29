@@ -1,6 +1,6 @@
 import { AppUpdate } from '../components/AppUpdate'
 import { currentVersion } from '../services/appUpdate'
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
 import { mergeBackup, parseBackup, tableNames, type Backup } from '../services/importService'
 import { Download, Upload, Trash2, Info, Key, Eye, EyeOff, Save, CheckCircle, XCircle, Loader2, FileText, Share2 } from 'lucide-react'
@@ -12,6 +12,12 @@ import { validateDeepseekKey, getDsModelName } from '../services/deepseekService
 import { buildFullBackup, clearAllDatabaseData } from '../services/backupService'
 
 function ApiSettings() {
+  const keyInput = useRef<HTMLInputElement>(null)
+  useEffect(()=>{
+    if (new URLSearchParams(window.location.search).get('section')==='qwen') {
+      keyInput.current?.scrollIntoView({block:'center'})
+    }
+  },[])
   const [dashScopeKey, setDashScopeKey] = useState(() => localStorage.getItem('dashscope_key') || '')
   const [deepseekKey, setDeepseekKey] = useState(() => localStorage.getItem('deepseek_key') || '')
   const [diagModel, setDiagModel] = useState(() => localStorage.getItem('diag_model') || 'qwen')
@@ -74,11 +80,13 @@ function ApiSettings() {
       <div className="space-y-3.5">
         <div>
           <label className="text-xs font-medium text-ink-muted mb-1 block">
-            通义千问 API Key（拍照识题）
+            通义千问 API Key（图片识别与语音转写）
             <span className="text-ink-faint ml-1">dashscope.aliyun.com</span>
           </label>
           <div className="relative">
             <input
+              ref={keyInput}
+              aria-label="通义千问 API Key"
               type={showDash ? 'text' : 'password'}
               value={dashScopeKey}
               onChange={e => setDashScopeKey(e.target.value)}
@@ -157,7 +165,7 @@ function ApiSettings() {
         </div>
       </div>
 
-      <p className="text-[11px] text-ink-muted mt-3 leading-relaxed">密钥保存在本机浏览器，不随备份导出。「本机提取」不上传图片。选择云端识别会将图片发送给通义千问，诊断会向所选服务发送题目和作答，综合分析使用 DeepSeek。</p>
+      <p className="text-[11px] text-ink-muted mt-3 leading-relaxed">密钥保存在本机浏览器，不随备份导出。「本机识别」不上传图片。收录时，确认后才将所选照片、扫描页或录音发给千问，可能计费。应用不保存录音。诊断会向所选服务发送题目和作答，综合分析使用 DeepSeek。</p>
       {msg && <p role="status" className="text-xs text-center text-ink font-medium mt-3">{msg}</p>}
     </section>
   )
@@ -172,6 +180,7 @@ export function SettingsPage() {
     rows: Awaited<ReturnType<typeof mergeBackup>>
   } | null>(null)
 
+  const bankCount = useLiveQuery(() => db.bankQuestions.count(), []) ?? 0
   const paperCount = useLiveQuery(() => db.papers.count(), []) ?? 0
   const originalCount = useLiveQuery(() => db.originals.count(), []) ?? 0
   const [downloading, setDownloading] = useState(false)
@@ -404,7 +413,7 @@ export function SettingsPage() {
       <section className="pb-5 border-b border-rule">
         <h2 className="font-serif-cn text-sm font-bold text-ink tracking-[0.06em] mb-2">备份说明</h2>
         <div className="space-y-1.5 text-xs text-ink-muted leading-relaxed">
-          <p>备份含收件箱、草稿、{paperCount} 套试卷和 {originalCount} 份图片或 PDF 原件。任务与密钥不导出，恢复后按需重新发起识别。</p>
+          <p>备份含 {bankCount} 道文本题、文本试卷、作答与复盘、收件箱、草稿、{paperCount} 套试卷和 {originalCount} 份图片或 PDF 原件。任务与密钥不导出，恢复后按需重新发起识别。</p>
           <p><strong className="text-ink">上次发起自动备份：</strong>{localStorage.getItem('lastAutoBackup') || '从未备份'}</p>
           <p><strong className="text-ink">自动备份机制：</strong>收录至少 3 题后，每天首次进入概览页会尝试下载，请核对下载目录。</p>
           <p className="text-vermilion">清除站点数据会丢失本地题库，建议定期转存备份文件至网盘或 iCloud。</p>

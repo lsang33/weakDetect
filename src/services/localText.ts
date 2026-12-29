@@ -43,15 +43,15 @@ export function readLines(items: TextItem[], width: number, height: number) {
   return output.join('\n')
 }
 
-function clean(line: string) {
+export function clean(line: string) {
   return line.replace(/[\u2e80-\u2fdf\uff01-\uff5e]/g, ch => ch.normalize('NFKC')).replace(/\u00ad|\u200b|\ufeff/g, '')
     .replace(/[ \t]+/g, ' ').replace(/([\u3400-\u9fff]) +(?=[\u3400-\u9fff])/g,'$1').trim()
 }
 
 // OCR often sees a full stop as a comma or drops it entirely. Only repair
 // a missing delimiter if the surrounding numbered lines support that reading.
-function imageLines(lines: string[]) {
-  const marks = lines.map(s=>s.match(/^([1-9]\d{0,2})\s*(?:[.,、](?!\d)|,\s*|\s+(?=[\u3400-\u9fff]))/))
+export function imageLines(lines: string[]) {
+  const marks = lines.map(s=>s.match(/^([1-9]\d{0,2})\s*(?:[.,、](?!\d)|,\s*|\s+(?=[“"《（(\u3400-\u9fff]))/))
   let previous = 0
   return lines.map((original,index) => {
     let line = original.replace(/(^|\s)([A-E])\s*[,、]\s*/g,'$1$2. ')
@@ -107,9 +107,10 @@ interface Candidate {
 
 function makeDraft(q: Candidate, continuousNumber?: string): Draft | undefined {
   const raw = q.body.join('\n').trim()
+  const analysis=raw.match(/(?:【解析】|答案解析)[:：]?\s*([\s\S]+)$/)?.[1]
   const body = raw.split(/(?:正确答案|参考答案|标准答案|我的答案|我的选择|你的答案|你的选择|我的作答|【解析】|答案解析)\s*[:为]?\s*(?=[A-E对错]|$)/)[0].trim()
   if (!body || !/[\u3400-\u9fffA-Za-z0-9]/.test(body)) return
-  const formatted = body.replace(/[ \t]*([A-E])\s*(?:[.:]|、(?!\s*[A-E]))(?![a-z])\s*/g,'\n$1. ').replace(/\n{2,}/g,'\n').trim()
+  const formatted = body.split(/【解析】|答案解析/)[0].trim().replace(/[ \t]*([A-E])\s*(?:[.:]|、(?!\s*[A-E]))(?![a-z])\s*/g,'\n$1. ').replace(/\n{2,}/g,'\n').trim()
   const options = [...formatted.matchAll(/(?:^|\n)([A-E])\. +([^\n]*)/g)]
   const complete = ['ABCD','ABCDE'].includes(options.map(m=>m[1]).join('')) && options.every(m=>m[2].trim())
   const needsOptions = q.section === '单选' || q.section === '多选' || !!options.length
@@ -122,7 +123,7 @@ function makeDraft(q: Candidate, continuousNumber?: string): Draft | undefined {
     /如下图|下图|上图|如图|表格|根据.*资料|[\uFFFD]/.test(body) && '需对照图表或材料',
   ].filter(Boolean).join(' · ')
   return {
-    number: continuousNumber ?? q.printed, selected: false,
+    analysis, number: continuousNumber ?? q.printed, selected: false,
     questionStem: q.material ? `【共用材料】\n${q.material.lines.join('\n')}\n【题目】\n${formatted}` : formatted,
     module: q.material ? ExamModule.DATA_ANALYSIS : guessModule(formatted), subCategory: '', knowledgePoint: '',
     correctAnswer: answer(raw, false), myAnswer: answer(raw, true),

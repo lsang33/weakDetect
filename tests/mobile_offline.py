@@ -12,6 +12,10 @@ from playwright.sync_api import sync_playwright
 BUILD = Path(os.environ['WEAKDETECT_BUILD']).resolve()
 
 
+class LocalServer(ThreadingHTTPServer):
+    request_queue_size = 64
+
+
 class Preview(SimpleHTTPRequestHandler):
     def translate_path(self,path):
         name=path.split('?')[0].removeprefix('/weakDetect/')
@@ -30,7 +34,7 @@ class LocalTests(unittest.TestCase):
         cls.addClassCleanup(cls.pw.stop)
 
     def start(self, name, width):
-        server = ThreadingHTTPServer(('127.0.0.1',0),Preview)
+        server = LocalServer(('127.0.0.1',0),Preview)
         base = f'http://127.0.0.1:{server.server_port}/weakDetect/'
         Thread(target=server.serve_forever,daemon=True).start()
         self.addCleanup(server.server_close)
@@ -128,7 +132,7 @@ class LocalTests(unittest.TestCase):
         p.goto(self.base+'log')
         p.get_by_text('拍照识题',exact=True).click()
         self.assertEqual(p.get_by_text('本机识别',exact=True).get_attribute('aria-pressed'),'true')
-        p.locator('input[accept="image/*"]:not([multiple]):not([capture])').last.set_input_files(self.image())
+        p.locator('input[accept^="image/*"]:not([multiple]):not([capture])').last.set_input_files(self.image())
         p.get_by_text('免裁切直识',exact=True).click()
         p.get_by_text('识别完成，请核对自动填写的内容').wait_for(timeout=35000)
         self.assertIn('北京',p.locator('textarea').first.input_value().replace(' ',''))

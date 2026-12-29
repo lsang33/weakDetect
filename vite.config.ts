@@ -10,6 +10,9 @@ import { resolve } from 'path'
 // Use package-lock versions in dev and production. No client-side CDN fallback.
 function offlineOcr(): Plugin {
   const resources = new Map<string,string>([
+    ['libheif-bundle.js', 'libheif-js/libheif-wasm/libheif-bundle.js'],
+    ['LICENSE-heif.txt', 'libheif-js/libheif-wasm/LICENSE'],
+    ['LICENSE-heif-js.txt', 'libheif-js/LICENSE'],
     ['worker.min.js', 'tesseract.js/dist/worker.min.js'],
     ['worker.min.js.LICENSE.txt', 'tesseract.js/dist/worker.min.js.LICENSE.txt'],
     ['LICENSE.txt', 'tesseract.js/LICENSE.md'],

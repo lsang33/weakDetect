@@ -4,6 +4,7 @@ import { MobileShell } from './components/layout/MobileShell'
 import { DashboardPage } from './pages/DashboardPage'
 import { db } from './db/database'
 
+const BankPage = lazy(() => import('./pages/BankPage').then(m => ({ default: m.BankPage })))
 const InboxPage = lazy(() => import('./pages/InboxPage').then(m => ({ default: m.InboxPage })))
 const AnalyticsPage = lazy(() => import('./pages/AnalyticsPage').then(m => ({ default: m.AnalyticsPage })))
 const PracticePage = lazy(() => import('./pages/PracticePage').then(m => ({ default: m.PracticePage })))
@@ -73,8 +74,9 @@ export default function App() {
           <Routes>
             <Route element={<MobileShell />}>
               <Route path="/" element={<DashboardPage />} />
+              <Route path="/bank" element={<BankPage />} />
               <Route path="/inbox" element={<InboxPage />} />
-            <Route path="/log" element={<MistakeLogPage />} />
+              <Route path="/log" element={<MistakeLogPage />} />
               <Route path="/mistakes" element={<MistakeListPage />} />
               <Route path="/mistakes/:id" element={<MistakeDetailPage />} />
               <Route path="/analytics" element={<AnalyticsPage />} />

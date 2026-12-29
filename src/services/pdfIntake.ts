@@ -69,3 +69,45 @@ export async function importPdf(file: File, range: string, batch: string, type: 
     }
   } finally { await task.destroy() }
 }
+
+// Text library import. Render only pages with no usable text layer, and
+// release the temporary canvas before starting OCR. Never call captureImage.
+export async function readBankPdf<T>(file:Blob,signal:AbortSignal,
+  processPages:(pages:import('./bankImport').SourcePage[])=>Promise<T>,report:(s:string)=>void) {
+  const task=pdfjs.getDocument({data:await file.arrayBuffer(),useSystemFonts:true})
+  try {
+    const pdf=await task.promise
+    const texts:string[]=[]
+    for (let n=1;n<=pdf.numPages;n++) {
+      signal.throwIfAborted()
+      report('读取文字 '+n+' / '+pdf.numPages+' 页')
+      const page=await pdf.getPage(n)
+      try { texts.push(await readPage(page).catch(()=>'')) }
+      finally { page.cleanup() }
+    }
+    const mainlyText=texts.filter(s=>s.length>100).length>pdf.numPages/2
+    // Find the exact upload set before rendering anything. Only the active
+    // page has a canvas. Keeping the document open also permits a page retry.
+    const pages=texts.map((text,i)=>{
+      const n=i+1
+      const lastBlank=mainlyText && n===pdf.numPages && !text.trim()
+      if (lastBlank || (!text.includes('\uFFFD') && (text.match(/[\u3400-\u9fffA-Za-z0-9]/g)?.length ?? 0)>=6)) {
+        return {n,text}
+      }
+      return {n,load:async()=>{
+        signal.throwIfAborted()
+        const page=await pdf.getPage(n)
+        const canvas=document.createElement('canvas')
+        try {
+          const base=page.getViewport({scale:1})
+          const viewport=page.getViewport({scale:2100/Math.max(base.width,base.height)})
+          canvas.width=Math.ceil(viewport.width)
+          canvas.height=Math.ceil(viewport.height)
+          await page.render({canvas,viewport}).promise
+          return await new Promise<Blob>((resolve,reject)=>canvas.toBlob(b=>b ? resolve(b) : reject(new Error('页面转换失败'))))
+        } finally { canvas.width=canvas.height=0; page.cleanup() }
+      }}
+    })
+    return await processPages(pages)
+  } finally { await task.destroy() }
+}

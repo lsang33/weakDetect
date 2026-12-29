@@ -1,6 +1,7 @@
 import type { ExamModule, QuestionType } from './exam'
 
 export interface Draft {
+  analysis?: string
   local?: { kind: 'pdf' | 'image'; printed: string; section: string; note: string; related: string[] }
   number: string
   questionStem: string

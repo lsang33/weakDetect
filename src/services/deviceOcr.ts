@@ -1,3 +1,4 @@
+import { preparePaper } from './paperPhoto'
 import type { Worker as TextWorker } from 'tesseract.js'
 
 export function aborted(signal: AbortSignal) {
@@ -21,19 +22,19 @@ function guarded<T>(operation: Promise<T>, signal: AbortSignal) {
 
 // One worker per local action, even for a 100-page batch. No canvas is retained between pages.
 export async function withDeviceReader<T>(signal: AbortSignal, report: (text: string) => void,
-  run: (read: (image: Blob) => Promise<string>) => Promise<T>) {
+  run: (read: (image: Blob) => Promise<string>) => Promise<T>, paper = false) {
   let worker: Promise<TextWorker> | undefined
   async function init() {
     if (typeof WebAssembly === 'undefined' || typeof Worker === 'undefined') {
       throw new Error('当前浏览器不支持本机图片识别，可手动整理或换用新版浏览器')
     }
-    report('正在加载本机中英文识别包')
+    report(paper ? '正在加载中文识别包' : '正在加载本机中英文识别包')
     const base = new URL(import.meta.env.BASE_URL + 'ocr/', window.location.origin).href
     const { createWorker, OEM, PSM } = await import('tesseract.js')
     aborted(signal)
     let fail!: (reason: Error) => void
     const initError = new Promise<never>((_,reject) => { fail = reject })
-    const boot = createWorker(['chi_sim','eng'], OEM.LSTM_ONLY, {
+    const boot = createWorker(paper ? ['chi_sim'] : ['chi_sim','eng'], OEM.LSTM_ONLY, {
       workerPath: base + 'worker.min.js', workerBlobURL: false, corePath: base, langPath: base, cacheMethod: 'none',
       logger: info => { if (!signal.aborted && info.status === 'recognizing text') report(`本页识别 ${Math.round(info.progress*100)}%`) },
       errorHandler: () => fail(new Error('无法初始化本机识别包')),
@@ -59,11 +60,15 @@ export async function withDeviceReader<T>(signal: AbortSignal, report: (text: st
     const canvas = document.createElement('canvas')
     try {
       img.src = url
-      await guarded(img.decode(),signal)
+      try { await guarded(img.decode(),signal) }
+      catch {
+        aborted(signal)
+        throw new Error('浏览器无法解码此图，请从相册改选 JPEG、PNG 或截图。')
+      }
       const longest = Math.max(img.naturalWidth,img.naturalHeight)
       // Preserve short screenshots at their native scale. Dense full pages
-      // benefit from a consistent line height, capped at 1920 on the long side.
-      const scale = longest >= 1300 ? 1920/longest : Math.min(1.6, Math.max(1, 1000/longest))
+      // benefit from a consistent line height, with a slightly higher cap for photographs.
+      const scale = longest >= 1300 ? (paper ? 2100 : 1920)/longest : Math.min(1.6, Math.max(1, 1000/longest))
       canvas.width = Math.max(1,Math.round(img.naturalWidth*scale))
       canvas.height = Math.max(1,Math.round(img.naturalHeight*scale))
       const context = canvas.getContext('2d')
@@ -72,6 +77,7 @@ export async function withDeviceReader<T>(signal: AbortSignal, report: (text: st
       context.fillRect(0,0,canvas.width,canvas.height)
       context.drawImage(img,0,0,canvas.width,canvas.height)
       img.src = ''
+      if (paper) preparePaper(canvas)
       const png = await guarded(new Promise<Blob>((resolve,reject) => canvas.toBlob(
         b => b ? resolve(b) : reject(new Error('图片转换失败')), 'image/png')),signal)
       canvas.width = canvas.height = 0

@@ -1,3 +1,4 @@
+import { photoTypes, photoFile } from '../services/heif'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 import { useLiveQuery } from 'dexie-react-hooks'
@@ -220,8 +221,8 @@ export function InboxPage() {
               setProgress(`正在保存试卷 ${n} / ${total} 页`)
             })
           } else {
-            if (!file.type.startsWith('image/')) throw new Error('请选择图片或 PDF')
-            if (await captureImage(file, file.name || '粘贴的截图', group, type, starred)) added++
+            if (!file.type.startsWith('image/') && !/\.hei[cf]$/i.test(file.name)) throw new Error('请选择图片或 PDF')
+            if (await captureImage(await photoFile(file,undefined,setProgress), file.name || '粘贴的截图', group, type, starred)) added++
             else skipped++
           }
         } catch (e) { errors++; lastError = message(e) }
@@ -348,6 +349,7 @@ export function InboxPage() {
 
   return <div className="intake animate-fade-in text-xs pb-6" onDragOver={e => e.preventDefault()}
     onDrop={e => { e.preventDefault(); if (!tasks && !scanner && !shelf) void capture(Array.from(e.dataTransfer.files)) }}>
+    <button className="text-pine mb-3" onClick={()=>navigate('/bank')}>返回文本题库 · 此处为保留原件的旧版收件箱</button>
     <div className="flex items-center flex-wrap gap-x-3 sm:gap-x-5 border-b border-rule mb-4">
       <button className="intake-tab" aria-pressed={!tasks && !shelf} onClick={() => change({})}>收件箱 {rows.length || ''}</button>
       <button className="intake-tab" aria-pressed={shelf} onClick={() => change({ tab: 'papers' })}>试卷库 {papers.length || ''}</button>
@@ -384,7 +386,7 @@ export function InboxPage() {
           <OfflineStatus/>
         </div>
         <input ref={camera} hidden type="file" accept="image/*" capture="environment" onChange={pick}/>
-        <input ref={gallery} hidden type="file" accept="image/*" multiple onChange={pick}/>
+        <input ref={gallery} hidden type="file" accept={photoTypes} multiple onChange={pick}/>
         <input ref={pdf} hidden type="file" accept="application/pdf" onChange={pick}/>
         <button className="scan-entry" disabled={!!progress || saving} onClick={() => setScanner(crypto.randomUUID())}>
           <ScanLine size={25}/><span><strong>整卷自动扫描</strong>纸卷连续拍摄 · 平板录屏提取</span><ArrowRight size={18}/>

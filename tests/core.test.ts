@@ -386,3 +386,115 @@ test('原件兼容旧 Blob 与新字节记录，逐字节保持原样',async()=>
   assert.equal(fromBytes.type,'image/png')
   assert.equal(await fromBytes.text(),'hello')
 })
+
+import { emptyRow, indexTerms, inspectDraft, parseRow, renderQuestion, rowsFromPages } from '../src/services/bankCore'
+
+test('文本题库拆开题干、选项、答案、解析，检索索引覆盖中文选项',()=>{
+  const rows=rowsFromPages([{id:'1',text:'1. 选择颜色？\nA. 松绿色 B. 蓝色 C. 橙色 D. 灰色\n正确答案：A\n【解析】匹配第一项。'}])
+  const {content:q,errors}=parseRow(rows[0])
+  assert.deepEqual(errors,[])
+  assert.deepEqual(q.options,['松绿色','蓝色','橙色','灰色'])
+  assert.equal(q.stem,'选择颜色?')
+  assert.equal(q.analysis,'匹配第一项。')
+  assert.equal(q.answer,'A')
+  assert.ok(indexTerms(q).includes('松绿'))
+  assert.ok(renderQuestion(q).includes('D. 灰色'))
+})
+
+test('照片页首漏号仍保留，缺选项、重复题号和空题干不得直接入库',()=>{
+  const rows=rowsFromPages([{id:'1',image:true,text:'题号不清的题目\nA. 一 B. 二 C. 三 D. 四\n2. 哪个正确？\nA. 甲\nD. 丁\n3. 跨页正文'}])
+  assert.deepEqual(rows.map(r=>r.number),['','2','3'])
+  const draft={rows,id:'review',title:'例题',createdAt:now,updatedAt:now}
+  assert.ok(inspectDraft(draft).every(i=>i.needsReview))
+  rows[1].reviewed=true
+  assert.ok(inspectDraft(draft)[1].errors.length)
+  rows[2].number='2'
+  assert.ok(inspectDraft(draft)[2].errors.includes('卷内题号重复'))
+  assert.ok(parseRow(emptyRow(1)).errors.length)
+})
+test('v5 文本备份重建索引并阻止缺题的试卷恢复',()=>{
+  const {content}=parseRow({...emptyRow(1),raw:'文字测试'})
+  const raw={version:5,bankBooks:[{id:'book',createdAt:now,title:'测试卷',refs:[{qid:'x',number:'1',printed:'1',page:1}]}],
+    bankQuestions:[{...content,id:'x',createdAt:now}]}
+  const saved=parseBackup(JSON.stringify(raw))
+  assert.ok((saved.bankQuestions[0] as {id:string;terms:string[]}).terms.includes('文字'))
+  assert.throws(()=>parseBackup(JSON.stringify({...raw,bankQuestions:[]})))
+})
+
+import { qwenRows } from '../src/services/bankQwen'
+
+test('千问整页抄录保留残题、顺序和印刷选项，不接收推断答案',()=>{
+  const sample={number:'第１题',module:'政治理论',kind:'选择',material:'共用材料',
+    questionStem:'以下说法正确的是？①甲 ②乙',options:{D:'四',B:'二',C:'三',A:'一'},correctAnswer:'B',printedAnswer:'手写 A'}
+  const rows=qwenRows(JSON.stringify([sample,{...sample,number:2,incomplete:true,printedAnswer:'正确答案：A'}]),3)
+  assert.equal(rows[0].number,'1')
+  assert.equal(rows[0].answer,'')
+  assert.equal(rows[1].answer,'A')
+  assert.equal(rows[0].page,3)
+  const checked=inspectDraft({rows,id:'x',title:'卷',createdAt:now,updatedAt:now})
+  assert.equal(checked[0].needsReview,true)
+  assert.equal(checked[0].warnings[0],'未确认标准答案，已留空')
+  assert.equal(checked[0].content.material,'共用材料')
+  assert.deepEqual(checked[0].content.options,['一','二','三','四'])
+  assert.equal(checked[1].needsReview,true)
+  assert.throws(()=>qwenRows('['+JSON.stringify(sample)+',',1))
+  assert.throws(()=>qwenRows('[]',1))
+})
+
+import { blankForm, differences, planEntries, readList, answerLines } from '../src/services/bookEntry'
+import type { BankRef, BankContent } from '../src/models/bank'
+
+const positions:BankRef[]=Array.from({length:100},(_,i)=>({qid:'q'+i,page:1,number:String(i+1),
+  section:i<40?'判断':i<90?'单选':'多选',printed:String(i<40?i+1:i<90?i-39:i-89)}))
+const allQuestions=new Map(positions.map((r,i)=>[r.qid,{kind:i<40?'判断':'选择',stem:'题',material:'',
+  options:i<40?[]:['甲','乙','丙','丁'],answer:'',topic:'',analysis:''} as BankContent]))
+test('分区题号、中文听写、范围与全卷号严格区分',()=>{
+  const parse=(s:string)=>[...readList(positions,s).keys()].map(r=>+r.number)
+  assert.deepEqual(parse('判断题错了一、七、四十。单选第六题，还有十一至十三，多选题错了六。'),[1,7,40,46,51,52,53,96])
+  assert.deepEqual(parse('判断6 单选6 多选6'),[6,46,96])
+  assert.deepEqual(parse('全卷 5 9-11，100'),[5,9,10,11,100])
+  for(const text of ['6','全卷六、判断六','多选11','单选3，没听清，4','单选三、九、判断','判断一二三','多选9-1'])
+    assert.throws(()=>parse(text),text)
+})
+test('作答和存疑独立，题型、答案冲突拒绝，答案未知不推断',()=>{
+  const rows=planEntries(positions,allQuestions,{wrong:'判断6',unsure:'单选6 多选6',
+    mine:'单选六选了A 多选6CA 全卷10错',key:'单选6A 多选6AB'})
+  assert.deepEqual(rows.map(r=>[r.ref.number,r.outcome,r.doubtful]),[
+    ['6','wrong',false],['10','unknown',false],['46','correct',true],['96','wrong',true]])
+  assert.equal(differences(rows[3]),'漏选 B · 多选 C')
+  for(const input of [{mine:'单选6AB'},{key:'多选6A'},{mine:'判断6A',key:'判断6对'},
+    {key:'单选1A',mine:'单选1A',wrong:'单选1'},{mine:'单选6E'}])
+    assert.throws(()=>planEntries(positions,allQuestions,{...blankForm,...input}))
+  assert.throws(()=>planEntries([{...positions[40],key:'B'}],allQuestions,{...blankForm,key:'单选1A'}))
+})
+test('补答案表保留分区，忽略正文与非答案行',()=>{
+  const key=answerLines('判断题\n1.对 2错\n二、单选题\n1.A 2.B\n解析详见后页\n三、多选题\n1【答案】AC')
+  assert.deepEqual([...readList(positions,key,true)].map(([r,a])=>[r.number,a]),[['1','对'],['2','错'],['41','A'],['42','B'],['91','AC']])
+  assert.throws(()=>answerLines('第一题是因为A成立，所以选B'))
+})
+test('跨页题保留 A、B 地名，普通完整选择可抽查，图表必须核对',()=>{
+  const rows=rowsFromPages([{id:'1',text:'单选题\n1. A、B两地相距多少千米？\nA. 1 B. 2'},{id:'2',continuous:true,text:'C. 3 D. 4'}])
+  const draft={rows,id:'example',title:'练习',createdAt:now,updatedAt:now}
+  const checked=inspectDraft(draft)[0]
+  assert.equal(checked.advisory,true)
+  assert.equal(checked.needsReview,false)
+  assert.ok(checked.content.stem.startsWith('A、B'))
+  rows[0].raw='如图所示'+rows[0].raw
+  assert.equal(inspectDraft(draft)[0].needsReview,true)
+})
+test('手写原选与订正只存为候选，不污染题面和标准答案',()=>{
+  const [row]=qwenRows(JSON.stringify([{number:1,questionStem:'判断内容',section:'判断',original:'对',correction:'错',unsure:true}]),1)
+  assert.equal(row.answer,'')
+  assert.equal(row.raw,'判断内容')
+  assert.deepEqual(row.marks,{original:'对',correction:'错',unsure:true})
+})
+test('v6 作答恢复验证题目关联，拒绝缺卷和错位',()=>{
+  const ref=positions[0]
+  const attempt={id:'attempt',bookId:'paper',qid:ref.qid,number:ref.number,createdAt:now,
+    batch:'batch',mine:'',answer:'',outcome:'unknown',doubtful:true,note:'复盘'}
+  const raw={version:6,bankAttempts:[attempt],bankBooks:[{id:'paper',title:'卷',createdAt:now,refs:[ref]}],
+    bankQuestions:[{...allQuestions.get(ref.qid),id:ref.qid,createdAt:now}]}
+  assert.equal(parseBackup(JSON.stringify(raw)).bankAttempts.length,1)
+  assert.throws(()=>parseBackup(JSON.stringify({...raw,bankBooks:[]})))
+  assert.throws(()=>parseBackup(JSON.stringify({...raw,bankAttempts:[{...attempt,number:'9'}]})))
+})

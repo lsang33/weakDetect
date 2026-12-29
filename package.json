@@ -1,7 +1,7 @@
 {
   "name": "weakdetect",
   "private": true,
-  "version": "1.4.1",
+  "version": "1.6.0",
   "type": "module",
   "scripts": {
     "dev": "vite",
@@ -17,6 +17,7 @@
     "date-fns": "^4.4.0",
     "dexie": "^4.4.4",
     "dexie-react-hooks": "^4.4.0",
+    "libheif-js": "1.23.7",
     "lucide-react": "^1.20.0",
     "pdfjs-dist": "^5.7.284",
     "react": "^19.2.6",

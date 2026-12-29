@@ -53,6 +53,7 @@ export interface MistakeRecord {
   correctAnswer?: string
   myAnswer?: string
   photoThumbnail?: string
+  bankId?: string
   originalId?: string
   extraOriginalIds?: string[]
   questionNumber?: string

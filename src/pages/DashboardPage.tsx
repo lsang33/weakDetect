@@ -13,13 +13,17 @@ import type { ExamModule } from '../models/exam'
 
 export function DashboardPage() {
   const navigate = useNavigate()
+  const bankCount = useLiveQuery(() => db.bankQuestions.count(), []) ?? 0
   const inboxCount = useLiveQuery(() => db.inbox.count(), []) ?? 0
   const paperCount = useLiveQuery(() => db.papers.count(), []) ?? 0
   const inboxEntry = (<>
-    <button onClick={() => navigate('/inbox')} className="w-full flex items-center justify-between text-xs text-indigoSeal py-3 border-y border-rule mt-4">
+    <button onClick={() => navigate('/bank')} className="w-full flex justify-between text-xs text-pine py-3 border-y border-rule mt-4">
+      <span className="font-semibold">文本题库 · 导入与检索</span><span>{bankCount} 题 →</span>
+    </button>
+    {inboxCount > 0 && <button onClick={() => navigate('/inbox')} className="w-full flex items-center justify-between text-xs text-indigoSeal py-3 border-y border-rule mt-4">
       <span className="font-semibold">收件箱 · 截图与试卷</span>
       <span>{inboxCount ? `${inboxCount} 页待整理` : '批量导入'} →</span>
-    </button>
+    </button>}
     {paperCount > 0 && <button onClick={() => navigate('/inbox?tab=papers')}
       className="w-full flex justify-between text-xs text-indigoSeal py-3 border-b border-rule">
       <span className="font-semibold">试卷库 · 原卷与成绩</span><span>{paperCount} 套 →</span>
@@ -83,16 +87,16 @@ export function DashboardPage() {
           <BookOpen size={28} strokeWidth={1.6} className="text-ink-muted" />
         </div>
         <h2 className="font-serif-cn text-xl font-bold text-ink tracking-[0.04em] mb-1.5">
-          {paperCount ? '已保存 ' + paperCount + ' 套试卷' : '错题集尚为空白'}
+          {bankCount ? '文本题库已有 ' + bankCount + ' 题' : paperCount ? '已保存 ' + paperCount + ' 套试卷' : '错题集尚为空白'}
         </h2>
         <p className="text-xs text-ink-muted mb-7 leading-relaxed">
-          {paperCount ? '原卷和成绩已归档。需要复习时，从试卷库挑选错题。' : '拍下或录入第一道错题，AI 会帮你拆解错因与薄弱规律'}
+          {bankCount ? '打开试卷，挑选需要复习的题目加入错题本。' : paperCount ? '原卷和成绩已归档。需要复习时，从试卷库挑选错题。' : '可直接手动记错题，或在文本题库导入 PDF、拍照和粘贴文字。'}
         </p>
         <button
           onClick={() => navigate('/log')}
           className="inline-flex items-center gap-2 px-6 py-3 bg-ink text-paper rounded-lg text-sm font-semibold tracking-[0.04em] active:scale-[0.98] transition-transform"
         >
-          <Plus size={16} strokeWidth={2.2} /> 录入第一道错题
+          <Plus size={16} strokeWidth={2.2} /> 手动记错题
         </button>
         {inboxEntry}
       </div>
@@ -143,7 +147,7 @@ export function DashboardPage() {
             <ArrowUpRight size={16} strokeWidth={2} />
           </button>
           <button
-            onClick={() => navigate('/log')}
+            onClick={() => navigate('/bank')}
             className="px-4 py-3 rounded-lg border-[1.2px] border-ink text-ink text-[13px] font-semibold flex items-center gap-1.5 hover:bg-paper-deep active:scale-[0.98] transition-all"
           >
             <Plus size={15} strokeWidth={2.2} /> 录题

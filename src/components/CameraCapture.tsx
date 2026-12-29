@@ -1,3 +1,4 @@
+import { photoFile, photoTypes } from '../services/heif'
 import { useState, useRef, useEffect, useCallback } from 'react'
 import { Camera, Image, Images, X, RefreshCw, Crop, Zap } from 'lucide-react'
 import ReactCrop, { type Crop as CropType } from 'react-image-crop'
@@ -52,7 +53,7 @@ export function CameraCapture({
   const galleryRef = useRef<HTMLInputElement>(null)
   const multiGalleryRef = useRef<HTMLInputElement>(null)
   const cancelMultiRef = useRef(false)
-  const [cloud, setCloud] = useState(false)
+  const [cloud, setCloud] = useState(() => !!localStorage.getItem('dashscope_key')?.trim() && localStorage.getItem('bank_ocr') !== 'local')
   const local = useRef<AbortController | null>(null)
   useEffect(() => () => { local.current?.abort() }, [])
   useEffect(() => () => { if (imgSrc) URL.revokeObjectURL(imgSrc) }, [imgSrc])
@@ -70,7 +71,7 @@ export function CameraCapture({
         for (const [i,file] of files.entries()) {
           prefix = `${i+1} / ${files.length} · `
           setProgressText(prefix+'本机识别')
-          const text = await read(file)
+          const text = await read(await photoFile(file,ctrl.signal,setProgressText))
           const { questions } = extractQuestions([{id:'local',text,image:true}])
           if (!questions.length) { failures++; continue }
           for (const {draft} of questions) {
@@ -101,7 +102,22 @@ export function CameraCapture({
     }
   }
 
-  const openSingleFileForCrop = useCallback((file: File) => {
+  const openSingleFileForCrop = useCallback(async (file: File) => {
+    local.current?.abort()
+    const controller = new AbortController()
+    local.current = controller
+    try {
+      file = await photoFile(file,controller.signal,s=>{setStatus('analyzing');setProgressText(s)})
+      if (controller.signal.aborted) return
+    } catch (err) {
+      if (!controller.signal.aborted) {
+        setStatus('error')
+        setErrorMsg(err instanceof Error ? err.message : '照片解码失败')
+      }
+      return
+    } finally {
+      if (local.current === controller) { local.current=null; setProgressText('') }
+    }
     rawFileRef.current = file
     setImgSrc(prev => {
       if (prev) URL.revokeObjectURL(prev)
@@ -116,7 +132,7 @@ export function CameraCapture({
   useEffect(() => {
     if (!pastedFile) return
     const timer = setTimeout(() => {
-      openSingleFileForCrop(pastedFile)
+      void openSingleFileForCrop(pastedFile)
       onPastedFileConsumed?.()
     }, 0)
     return () => clearTimeout(timer)
@@ -167,7 +183,7 @@ export function CameraCapture({
       if (cancelMultiRef.current) break
       setProgressText(`正在识别第 ${i + 1} / ${files.length} 张截图...`)
       try {
-        const res = await analyzeExamImage(files[i], apiKey)
+        const res = await analyzeExamImage(await photoFile(files[i]), apiKey)
         collected.push(res)
       } catch {
         failedCount++
@@ -267,15 +283,15 @@ export function CameraCapture({
   return (
     <div className="space-y-2.5">
       <input ref={cameraRef} type="file" accept="image/*" capture="environment" onChange={handleFile} className="hidden" />
-      <input ref={galleryRef} type="file" accept="image/*" onChange={handleFile} className="hidden" />
-      <input ref={multiGalleryRef} type="file" accept="image/*" multiple onChange={handleMultiFiles} className="hidden" />
+      <input ref={galleryRef} type="file" accept={photoTypes} onChange={handleFile} className="hidden" />
+      <input ref={multiGalleryRef} type="file" accept={photoTypes} multiple onChange={handleMultiFiles} className="hidden" />
 
       {(status==='idle' || status==='crop') && <div className="intake space-y-1.5">
         <div className="flex gap-2 text-xs">
           <button type="button" className="intake-chip" aria-pressed={!cloud} onClick={() => setCloud(false)}>本机识别</button>
           <button type="button" className="intake-chip" aria-pressed={cloud} onClick={() => setCloud(true)}>云端识别</button>
         </div>
-        <p className="text-[11px] text-ink-muted">{cloud ? '所选图片会发送给通义千问，多图选定后直接开始。' : '图片不上传。请校对题干、选项与科目，整卷建议从「收录」保存原件。'}</p>
+        <p className="text-[11px] text-ink-muted">{cloud ? '所选图片会发送给通义千问，可能计费。多图选定后直接开始。' : '图片不上传。请校对题干、选项与科目，整卷可从「收录」导入文本题库。'}</p>
       </div>}
       {status === 'idle' && (
         <div className="space-y-2">
@@ -329,7 +345,7 @@ export function CameraCapture({
         <div className="py-4 px-3 rounded-lg bg-paper-card border border-rule text-center animate-fade-in space-y-2">
           <RefreshCw size={20} className="text-indigoSeal mx-auto animate-spin" />
           <p className="text-xs text-ink font-medium tabular">{progressText || '正在识别题目内容...'}</p>
-          {progressText.includes('/') && (
+          {(progressText.includes('/') || progressText.includes('HEIC')) && (
             <button onClick={reset} className="text-[11px] text-vermilion underline">停止剩余识别</button>
           )}
         </div>

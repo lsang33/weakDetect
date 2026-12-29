@@ -1,3 +1,6 @@
+import { AttemptHistory } from '../components/BookEntry'
+import { VoiceButton } from '../components/VoiceButton'
+import './bank.css'
 import { OriginalImage } from '../components/OriginalImage'
 import { insightOf } from '../services/insights'
 import { toQuickDiag } from '../services/diagnosisCore'
@@ -770,6 +773,7 @@ export function MistakeDetailPage() {
         )}
       </section>
 
+      {mistake.bankId && <div className="bk"><AttemptHistory qid={mistake.bankId}/></div>}
       {/* 手记 */}
       <section className="pb-5 border-b border-rule">
         <div className="flex items-center justify-between mb-2">
@@ -778,6 +782,10 @@ export function MistakeDetailPage() {
             {notesSaving ? '保存中...' : notesSaved ? '已自动保存' : notesDirty ? '编辑中' : '失焦自动保存'}
           </span>
         </div>
+        <div className="bk"><VoiceButton label="口述手记" append={text=>{
+          setNotesDraft([localNotes,text].filter(Boolean).join('\n'));setNotesSaved(false)
+        }}/>
+        {notesDirty && <button className="bk-link" onClick={saveNotes} disabled={notesSaving}>保存手记</button>}</div>
         <textarea
           value={localNotes}
           onChange={e => { setNotesDraft(e.target.value); setNotesSaved(false) }}

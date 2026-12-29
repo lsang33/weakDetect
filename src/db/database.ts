@@ -1,3 +1,4 @@
+import type { BankAttempt, BankQuestion, TextBook, TextDraft } from '../models/bank'
 import type { Paper, Capture, Original, Job, WorkSettings } from '../models/work'
 import Dexie, { type EntityTable } from 'dexie'
 import type { MistakeRecord } from '../models/mistake'
@@ -12,6 +13,10 @@ export class ExamMistakeDB extends Dexie {
   practiceSessions!: EntityTable<PracticeSession, 'id'>
   practiceRecords!: EntityTable<PracticeRecord, 'id'>
 
+  bankQuestions!: EntityTable<BankQuestion, 'id'>
+  bankAttempts!: EntityTable<BankAttempt, 'id'>
+  bankBooks!: EntityTable<TextBook, 'id'>
+  bankDrafts!: EntityTable<TextDraft, 'id'>
   papers!: EntityTable<Paper, 'id'>
   inbox!: EntityTable<Capture, 'id'>
   originals!: EntityTable<Original, 'id'>
@@ -77,6 +82,13 @@ export class ExamMistakeDB extends Dexie {
       papers: 'id, createdAt, updatedAt, *originalIds',
       inbox: 'id, createdAt, batch, pdf.id',
     })
+    this.version(9).stores({
+      bankQuestions: 'id, createdAt, module, *terms',
+      bankBooks: 'id, createdAt',
+      bankDrafts: 'id, createdAt',
+      mistakes: 'id, module, errorType, knowledgePoint, createdAt, updatedAt, mastered, entryType, questionType, bankId',
+    })
+    this.version(10).stores({ bankAttempts: 'id, bookId, qid, createdAt' })
   }
 }
 

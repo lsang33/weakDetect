@@ -135,7 +135,7 @@ class UpdateTests(unittest.TestCase):
         self.button.click()
         self.p.get_by_text('正在下载并安装').wait_for()
         self.p.get_by_text('收录', exact=True).click()
-        self.p.get_by_text('整卷自动扫描', exact=True).wait_for()
+        self.p.get_by_text('把试题存成文字', exact=True).wait_for()
         self.loads.clear()
         self.server.gate.set()
         self.p.wait_for_function("async()=>!(await navigator.serviceWorker.getRegistration()).installing")

@@ -1,3 +1,5 @@
+import { indexTerms } from './bankCore'
+import type { BankAttempt, TextBook, BankContent } from '../models/bank'
 import { db } from '../db/database'
 import { EntryType, ErrorType, ExamModule, QuestionType } from '../models/exam'
 import type { MistakeRecord } from '../models/mistake'
@@ -8,6 +10,7 @@ import { parseResults, resultFields, sourceIds } from './paperCore'
 import { isAligned } from './practice'
 
 export const tableNames = {
+  bankAttempts: '作答与复盘', bankQuestions: '文本题目', bankBooks: '文本试卷', bankDrafts: '文本草稿',
   mistakes: '错题', practiceRecords: '练习记录', moduleAnalyses: '模块分析',
   inbox: '收件箱', originals: '原件', papers: '试卷库',
   reviewPlans: '复习计划', analysisReports: '分析报告', practiceSessions: '练习会话',
@@ -78,7 +81,36 @@ function validRow(name: Name, row: unknown): row is Row {
   }
   if (name === 'reviewPlans') return typeof row.date === 'string' && Array.isArray(row.items)
   if (!(row.createdAt instanceof Date)) return false
+  const kind = (k:unknown) => k==='选择' || k==='判断' || k==='其他'
+  const subject = (m:unknown) => m===undefined || Object.values(ExamModule).includes(m as ExamModule)
+  const text = (v:unknown) => typeof v==='string'
+  const position = (r:Record<string,unknown>) => count(r.page) && Number(r.page)>0 && text(r.number) && text(r.printed) &&
+    (r.section===undefined || ['判断','单选','多选'].includes(String(r.section)) && text(r.section)) &&
+    (r.key===undefined || typeof r.key==='string' && /^(?:[A-H]{1,8}|对|错)$/.test(r.key)) &&
+    (r.marks===undefined || isObject(r.marks) && strings(r.marks,['original','correction']) &&
+      (r.marks.unsure===undefined || typeof r.marks.unsure==='boolean'))
   switch (name) {
+    case 'bankAttempts':
+      return [row.batch,row.bookId,row.qid,row.number].every(validId) &&
+        (row.updatedAt===undefined || row.updatedAt instanceof Date) &&
+        [row.mine,row.answer,row.note].every(text) && typeof row.doubtful==='boolean' &&
+        (row.outcome==='unknown'||row.outcome==='wrong'||row.outcome==='correct')
+    case 'bankBooks':
+      return validId(row.title) && Array.isArray(row.refs) && row.refs.length>0 &&
+        row.refs.every(r=>isObject(r) && position(r) && validId(r.number) && validId(r.qid))
+    case 'bankDrafts':
+      return (row.viaQwen===undefined || typeof row.viaQwen==='boolean') && (row.omitted===undefined || numberList(row.omitted)) && row.updatedAt instanceof Date && text(row.title) && subject(row.subject) &&
+        Array.isArray(row.rows) && row.rows.length>0 && row.rows.every(r=>isObject(r) && position(r) &&
+          (r.register===undefined || (isObject(r.register) && typeof r.register.wrong==='boolean' &&
+            typeof r.register.unsure==='boolean' && (r.register.wrong || r.register.unsure))) &&
+          subject(r.module) && kind(r.kind) && [r.raw,r.answer,r.topic,r.analysis].every(text) &&
+          typeof r.skip==='boolean' && typeof r.reviewed==='boolean' && Array.isArray(r.warnings) && r.warnings.every(text))
+    case 'bankQuestions':
+      if (!validId(row.stem) || !subject(row.module) || !kind(row.kind) ||
+        ![row.answer,row.material,row.analysis,row.topic].every(text) || !Array.isArray(row.options) ||
+        !row.options.every(validId) || (row.kind==='选择' ? row.options.length<4 || row.options.length>8 : row.options.length>0)) return false
+      row.terms=indexTerms(row as unknown as BankContent)
+      return true
     case 'papers': return validPaper(row)
     case 'inbox':
       if (!localFields(row) || !validPdf(row.pdf) || !strings(row, ['suggestedNumbers']) ||
@@ -107,7 +139,7 @@ function validRow(name: Name, row: unknown): row is Row {
       if (row.insight !== undefined && (!isObject(row.insight) ||
         !['signature','tag','cause','action'].every(k => typeof (row.insight as Record<string, unknown>)[k] === 'string'))) return false
       if (row.extraOriginalIds !== undefined && (!Array.isArray(row.extraOriginalIds) || !row.extraOriginalIds.every(validId))) return false
-      if (!strings(row, ['originalId', 'questionNumber'])) return false
+      if (!strings(row, ['originalId', 'questionNumber', 'bankId'])) return false
       row.knowledgePoint ??= ''
       row.subCategory ??= ''
       row.questionType ??= QuestionType.MISTAKE
@@ -161,7 +193,7 @@ export function parseBackup(text: string): Backup {
     return new Date(value)
   })
   if (!isObject(raw) || !names.some(name => name in raw)) throw new Error('没有可识别的业务表')
-  if (raw.version !== undefined && raw.version !== 1 && raw.version !== 2 && raw.version !== 3 && raw.version !== 4) throw new Error('不支持此备份版本')
+  if (raw.version !== undefined && raw.version !== 1 && raw.version !== 2 && raw.version !== 3 && raw.version !== 4 && raw.version !== 5 && raw.version !== 6) throw new Error('不支持此备份版本')
   for (const name of names) {
     if (raw[name] === undefined) raw[name] = []
     const rows = raw[name]
@@ -174,6 +206,16 @@ export function parseBackup(text: string): Backup {
       ids.add(row.id)
     })
   }
+  const questionIds = new Set((raw.bankQuestions as Row[]).map(q=>q.id))
+  for (const book of raw.bankBooks as TextBook[]) {
+    if (book.refs.some(ref=>!questionIds.has(ref.qid))) throw new Error('文本试卷缺少关联题目，未导入')
+  }
+  const books = new Map((raw.bankBooks as TextBook[]).map(b=>[b.id,new Map(b.refs.map(r=>[r.number,r.qid]))]))
+  for(const a of raw.bankAttempts as BankAttempt[]) {
+    if(books.get(a.bookId)?.get(a.number)!==a.qid) throw new Error('作答记录缺少关联试卷或题目，未导入')
+  }
+  const published = new Set((raw.bankBooks as Row[]).map(b=>b.id))
+  if ((raw.bankDrafts as Row[]).some(d=>published.has(d.id))) throw new Error('同一份试卷不能同时是草稿和已发布试卷')
   const originals = new Map((raw.originals as {id: string; mime: string}[]).map(row => [row.id, row.mime]))
   for (const paper of raw.papers as {pages: PaperPage[]}[]) for (const page of paper.pages) {
     if (!originals.get(page.id)?.startsWith('image/') || (page.pdf && originals.get(page.pdf.id) !== 'application/pdf')) {
@@ -184,7 +226,20 @@ export function parseBackup(text: string): Backup {
 }
 
 function shouldUpdate(name: Name, local: Row, incoming: Row) {
-  if (name === 'mistakes' || name === 'inbox' || name === 'papers') {
+  if (name==='bankBooks') {
+    const a=local as TextBook,b=incoming as TextBook
+    if (a.refs.length!==b.refs.length || a.refs.some((r,i)=>r.number!==b.refs[i].number || r.qid!==b.refs[i].qid))
+      throw new Error('同名试卷 ID 对应不同题目，已停止合并')
+    let changed=false
+    b.refs=b.refs.map((r,i)=>{
+      const old=a.refs[i]
+      if (old.key && r.key && old.key!==r.key) throw new Error('试卷标准答案冲突，请先核对备份')
+      if (r.key && !old.key) {changed=true;return {...old,key:r.key}}
+      return old
+    })
+    return changed
+  }
+  if (name === 'bankAttempts' || name === 'mistakes' || name === 'inbox' || name === 'papers' || name === 'bankDrafts') {
     const stamp = (r: MistakeRecord) => new Date(r.updatedAt ?? r.createdAt).getTime()
     return stamp(incoming as MistakeRecord) > stamp(local as MistakeRecord)
   }
@@ -203,10 +258,15 @@ export function mergeBackup(data: Backup, apply = false) {
     for (const name of names) {
       const table = db.table<Row, string>(name)
       const rows = data[name]
-      const known = name==='originals' ? new Set(await table.toCollection().primaryKeys()) : null
+      // Immutable text items and originals only need an existence check. Avoid
+      // loading every question (and its posting list) twice on a large restore.
+      const immutable = name==='originals' || name==='bankQuestions'
+      const known = immutable && rows.length ? new Set(await table.toCollection().primaryKeys()) : null
       const existing = known ? rows.map(r => known.has(r.id) ? r : undefined) : await table.bulkGet(rows.map(row => row.id))
       let added = 0, updated = 0
+      const published = name==='bankDrafts' && rows.length ? new Set(await db.bankBooks.toCollection().primaryKeys()) : null
       const changes = rows.filter((row, i) => {
+        if (published?.has(row.id)) return false
         const local = existing[i]
         if (!local) added++
         else if (shouldUpdate(name, local, row)) updated++

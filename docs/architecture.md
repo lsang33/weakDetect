@@ -36,7 +36,8 @@ URL 前缀为 `/weakDetect`。定位某张页面时从路由表直接跟踪导�
 | 路由与源码 | 主要职责 | 首先查什么 |
 |---|---|---|
 | [`/` 概览](../src/pages/DashboardPage.tsx) | 总览、掌握比例、待攻克分布、最近 10 题、自动备份 | `useMistakes`、`groupWeakPoints`、`dailyReview`、`lastAutoBackup` |
-| [`/inbox` 收件箱](../src/pages/InboxPage.tsx) | [扫描整卷](scanning.md)、先存图片、选 PDF 页、核对答案、管理任务 | `captureImage`、`applyNumbers`、`acceptCaptures`、[TaskPanel](../src/components/TaskPanel.tsx) |
+| [`/bank` 文本题库](../src/pages/BankPage.tsx) | 底栏「收录」、整卷及局部选题、语音和点选、补答案与作答复盘 | [文字转换](../src/services/bankImport.ts)、[校对](../src/components/BankReview.tsx)、[作答入库](../src/services/bookAttempts.ts)、[使用指南](text-bank.md) |
+| [`/inbox` 旧收件箱](../src/pages/InboxPage.tsx) | [扫描整卷](scanning.md)、先存图片、选 PDF 页、核对答案、管理任务 | `captureImage`、`applyNumbers`、`acceptCaptures`、[TaskPanel](../src/components/TaskPanel.tsx) |
 | [`/log` 录入](../src/pages/MistakeLogPage.tsx) | 手录、粘贴图片、相机、OCR、保留资料、诊断后保存 | `handleOcrResult`、`handleSubmit`、`extractMaterialPrefix` |
 | [`/mistakes` 错题本](../src/pages/MistakeListPage.tsx) | 多条件筛选、收藏、导出、诊断队列 | `filtered`、`pendingDiagnosis`、`practiceStats` |
 | [`/mistakes/:id` 详情](../src/pages/MistakeDetailPage.tsx) | 补原文、改答案与分类、写笔记、重推、改进记录、删除 | `handleSave`、`saveNotes`、`handleDiagnose`、`handleStep1b` |

@@ -5,7 +5,7 @@ import { cn } from '../../lib/cn'
 const tabs = [
   { to: '/', icon: LayoutDashboard, label: '概览' },
   { to: '/mistakes', icon: BookOpen, label: '错题本' },
-  { to: '/inbox', icon: ScanLine, label: '收录' },
+  { to: '/bank', icon: ScanLine, label: '收录' },
   { to: '/analytics', icon: BarChart3, label: '分析' },
   { to: '/review', icon: Target, label: '练习' },
 ]
@@ -19,7 +19,7 @@ export function BottomNav() {
         {tabs.map(({ to, icon: Icon, label }) => {
           const isActive = to === '/'
             ? location.pathname === '/'
-            : location.pathname.startsWith(to) || (to === '/inbox' && location.pathname === '/log') || (to === '/analytics' && location.pathname.startsWith('/batch'))
+            : location.pathname.startsWith(to) || (to === '/bank' && ['/inbox','/log'].includes(location.pathname)) || (to === '/analytics' && location.pathname.startsWith('/batch'))
           return (
             <NavLink
               key={to}

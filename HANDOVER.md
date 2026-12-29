@@ -1,8 +1,24 @@
 # weakDetect · 错题集交接手册
 
-**版本 1.4.1**　·　本地核验日期 2026-12-28　·　升级前基线为源码 `b352170` 和网站 `e6e61be`
+**版本 1.6.0**　·　基线为源码 `d3efa95` 和网站 `0c81b1e`
 
 **适用范围**　个人公考错题 PWA 的开发、维护、数据迁移和回归验证。可在 [部署记录](https://github.com/lsang33/weakDetect/commits/main/) 查看网站版本与对应的源码提交。
+
+## 1.6.0 版 · 原卷报号与作答复盘
+
+[操作与数据规则](docs/text-bank.md) 涵盖校对时只收错题、整卷入库后点选题号、补充答案、千问语音与纸卷连拍。新流程仍从「收录」进入。校对页可分组处理材料题，入库时选题、记录作答和错题去重在同一事务内完成。旧卷没有题型信息时不自动猜测分区。
+
+- `bookEntry.ts` 解析口述文本和答案串，按原卷分区匹配，可单独测试。 `bookAttempts.ts` 负责记录和补答案，`BankScanner.tsx` 临时采集，`VoiceButton.tsx` 控制录音和转写授权。
+- IndexedDB v10。含作答等新数据的备份为 v6。补录答案归试卷所有，作答快照独立保存，错题按题目 ID 复用。删除试卷同时删除本卷作答及复盘，保留已有错题快照。
+- 尚未用真机和在线模型实测，不能给出手写识别准确率、跨机型兼容性或五分钟承诺。[回归说明](docs/verification.md)
+
+## 1.5.2 版 · 千问图片识别
+
+文本题库默认使用通义千问 qwen-vl-max 逐页转录照片和扫描页，复用设置中的通义千问密钥。发送前核对页码、数量和费用提示。可切回本机识别。文字 PDF 与粘贴文本继续在本机处理。详见 [文本题库](docs/text-bank.md)。千问流程由模拟接口回归，不代表实际计费、权限或识别准确率。
+
+## 1.5 版 · 文本题库
+
+[使用流程与存储说明](docs/text-bank.md) 覆盖多份 PDF 分卷、本机图片识别、校对、跨卷检索、批量收错题及旧卷迁移。底栏「收录」对应 `/bank`，历史原件收件箱仍在 `/inbox`。新题库不保留照片和 PDF，旧版原件保持原样。数据库 v9，含文本题库时导出 v5 备份。以下旧版记录适用于相应版本和保留入口。
 
 ## 1.4.1 版 · 应用更新
 
@@ -60,7 +76,7 @@
 
 ## 本地运行
 
-本次经过验证的静态产物位于本机 `releases.local/weakDetect-1.4.0/`，不纳入 Git。若预览服务已退出，可在项目根目录运行 `npm run preview -- --outDir releases.local/weakDetect-1.4.0 --host 127.0.0.1 --port 43294 --strictPort`。访问 [本地收件箱](http://127.0.0.1:43294/weakDetect/inbox)，原 GitHub Pages 数据不会自动出现在这一来源。
+本次经过验证的静态产物位于本机 `releases.local/weakDetect-1.6.0/`，不纳入 Git。若预览服务已退出，可在项目根目录运行 `npm run preview -- --outDir releases.local/weakDetect-1.6.0 --host 127.0.0.1 --port 43187 --strictPort`。访问 [本地题库](http://127.0.0.1:43187/weakDetect/bank)，原 GitHub Pages 数据不会自动出现在这一来源。
 
 ### 建立环境
 
@@ -93,9 +109,9 @@ npm run dev
 npm run lint
 npm test
 ./node_modules/.bin/tsc -b --force
-npm run build
-cmp dist/index.html dist/404.html
-npm run preview -- --host 127.0.0.1 --port 4173 --strictPort
+npm run build -- --outDir releases.local/weakDetect-1.6.0
+cmp releases.local/weakDetect-1.6.0/index.html releases.local/weakDetect-1.6.0/404.html
+npm run preview -- --host 127.0.0.1 --port 4173 --strictPort --outDir releases.local/weakDetect-1.6.0
 ```
 
 预览入口为 [本地生产预览](http://127.0.0.1:4173/weakDetect/)。`build` 自带 `tsc -b`，单独加 `--force` 可排除旧的增量检查缓存。`npm test` 运行 Node 核心逻辑测试，构建通过后再跑 [回归清单](docs/verification.md)。

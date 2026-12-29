@@ -2,7 +2,7 @@
 
 [交接首页](../HANDOVER.md) · [业务与源码](architecture.md) · [验证记录](verification.md)
 
-`c138da6` 后的本地修复版。本文记录实际计分、复习和导入规则。
+适用于 1.6.0。本文记录实际计分、复习和导入规则。
 
 ## 先保护个人数据
 
@@ -10,9 +10,9 @@
 
 ### 备份与恢复操作单
 
-1. 停止新增作答，等后台诊断的当前请求结束。记录概览总量、练习历史和报告数量。重新进入「设置与备份」，选择「下载备份到本地（JSON）」。下载与分享时读取九表快照。图像较多时请优先选择下载，并预留文件空间。
+1. 停止新增作答，等后台诊断的当前请求结束。记录概览总量、练习历史和报告数量。重新进入「设置与备份」，选择「下载备份到本地（JSON）」。下载与分享时读取十三张业务表快照。图像较多时请优先选择下载，并预留文件空间。
 2. 在下载目录确认文件存在，保留一份不编辑的原件。核对 `version`、`exportedAt`、九个数组和各自数量，必要时执行下面的只读检查。文件含完整导入的 PDF、试卷成绩、原图、待整理草稿、题干、个人答案、笔记和分析结果，勿直接提交到 Git 或贴进问题报告。
-3. 先用独立浏览器配置的空库验证「增量导入合并（JSON）」。核对新增、更新、跳过数量，再确认。预览列出全部九张业务表。导入后重新打开设置，导出第二份 JSON 比较九表，抽查一条笔记、诊断、历史回顾和模块报告。
+3. 先用独立浏览器配置的空库验证「增量导入合并（JSON）」。核对新增、更新、跳过数量，再确认。预览列出全部十三张业务表。导入后重新打开设置，导出第二份 JSON 比较十三张业务表，抽查一条笔记、诊断、历史回顾和模块报告。
 4. 迁入已有数据的设备时，先给目标端单独备份，比较两份文件。遇到相同 ID 在两端都修改过时，先人工核对需要保留的字段。不要通过反复互导尝试拼接两端的更改。
 5. 确认目标端数据无误后，再处理旧环境。Key、模型和风格需另行配置。若导入中途失败，保留导入前后两份文件，先在隔离环境复查差异。导入原备份不会删除新增记录或自动覆盖更新过的错误记录。
 
@@ -28,6 +28,8 @@ const tables = ['mistakes', 'reviewPlans', 'analysisReports',
   'moduleAnalyses', 'practiceSessions', 'practiceRecords']
 if (data.version >= 3) tables.push('originals', 'inbox')
 if (data.version >= 4) tables.push('papers')
+if (data.version >= 5) tables.push('bankQuestions','bankBooks','bankDrafts')
+if (data.version >= 6) tables.push('bankAttempts')
 console.log('备份格式', data.version, '导出时间', data.exportedAt)
 for (const name of tables) {
   const rows = data[name]
@@ -56,16 +58,16 @@ NODE
 
 | 位置 | 存放内容 | 生命周期 |
 |---|---|---|
-| IndexedDB · `ExamMistakeDB` | 九张业务表和两张本机任务表 | 按浏览器配置与来源隔离，JSON 可迁移。来源由协议、主机和端口共同决定，URL 子路径不隔离同源数据 |
+| IndexedDB · `ExamMistakeDB` | 十三张业务表和两张本机任务表 | 按浏览器配置与来源隔离，JSON 可迁移。来源由协议、主机和端口共同决定，URL 子路径不隔离同源数据 |
 | localStorage | 服务 Key、偏好、迁移与下载标志 | 不包含在备份中。设置页清表后仍存在 |
 | 内存 | 旧单题表单草稿、多轮诊断候选、手写、回顾缓存 | 刷新或关闭页面丢失 |
 | Service Worker / Cache Storage | 应用页面、脚本、样式、图标等静态资源 | 支撑离线加载，不充当题库备份 |
 
-[database.ts](../src/db/database.ts) 的 Dexie 模型版本为 **8**。[backupService.ts](../src/services/backupService.ts) 的 JSON 格式版本为 **4**。两个版本各自演进，不可互换。设置页显示的 `v1.4` 和包版本 `1.4.0` 也不能定位数据库版本。
+[database.ts](../src/db/database.ts) 的 Dexie 模型版本为 **10**。[backupService.ts](../src/services/backupService.ts) 按内容导出 JSON 备份。分区、手写候选、补充答案和作答等新字段需要 **v6**，仅有旧文本题库为 v5，其余为 v4。应用版本和数据库版本各自演进。
 
 | 表 | 首次声明 | 当前主键与二级索引声明 | 当前业务 |
 |---|---|---|---|
-| `mistakes` | v1 | `id`，module、errorType、knowledgePoint、createdAt、updatedAt、mastered、entryType、questionType | 题目主表。v2 增加录入方式与题目类型索引，v6 增加更新时间索引 |
+| `mistakes` | v1 | `id`，module、errorType、knowledgePoint、createdAt、updatedAt、mastered、entryType、questionType、bankId | 题目主表。v2 增加录入方式与题目类型索引，v6 增加更新时间索引 |
 | `reviewPlans` | v1 | `id`，date、completed | 保留计划数据。当前推荐直接按题目字段实时计算，不依赖此表 |
 | `analysisReports` | v1 | `id`，createdAt | 保留旧综合报告。当前单科分析写入下方 `moduleAnalyses` |
 | `moduleAnalyses` | v3 | `id`，module、createdAt | 单科分析归档，每次分析新增一条 |
@@ -74,6 +76,10 @@ NODE
 | `inbox` | v7 | `id`，createdAt、batch，v8 新增 pdf.id | 来源、缩略图、识别草稿、答案页内容、[扫描批次元数据](scanning.md) |
 | `originals` | v7 | `id` | 原图或 PDF。1.4 新增记录存 ArrayBuffer 和 MIME 类型，兼容旧 Blob。备份时编码为 Data URL |
 | `papers` | v8 | `id`，createdAt、updatedAt、*originalIds | [整卷归档](papers.md)，成绩、页序、原件引用和题号索引。导入时校验图片与 PDF 是否齐全 |
+| `bankQuestions` | v9 | `id`，createdAt、module、*terms | 共享的文本题目，恢复时重建检索索引 |
+| `bankBooks` | v9 | `id`，createdAt | 文本试卷和有序引用，含全卷号、原卷号、题型分区、补录答案和手写候选 |
+| `bankDrafts` | v9 | `id`，createdAt | 文字校对草稿与待登记的题号，入库后删除 |
+| `bankAttempts` | v10 | `id`，bookId、qid、createdAt | 单次作答快照与复盘文字，存疑独立于对错。删卷会移除本卷作答 |
 | `jobs` | v7 | `id`，status、kind、createdAt、group、[status+createdAt] | 持久化进度，仅限本机 |
 | `workSettings` | v7 | `id` | 本地调用计数、每日限额和暂停标志，不导出 |
 
@@ -111,11 +117,12 @@ NODE
 
 实施位置为 [importService](../src/services/importService.ts) 和 [backupService](../src/services/backupService.ts)，预览及确认由 [SettingsPage](../src/pages/SettingsPage.tsx) 负责。
 
-- `parseBackup` 支持格式 1、2、3、4 和未标版本的旧文件，至少要有一个已知表。逐表检查数组、ID 唯一性、日期及业务字段。仅转换已知时间键。笔记里的 ISO 文本和计划 `date` 保留字符串。
-- `mergeBackup` 预览使用只读事务，确认时在一个读写事务内重新比对九表，任何一步失败会回滚。测试通过模拟后续表写入失败确认前面题目没有残留。预览后若其他标签页更改数据，最终数量以实际合并结果为准。
-- `mistakes`、`papers` 与 `inbox` 按 ID 匹配。新 ID 插入，已有 ID 比较 `updatedAt`，旧版缺失时回退到记录时间。导入时间严格晚于本地时间才整条替换。保留旧合并语义，不按题干去重、不合并单独字段、不传播删除。
+- `parseBackup` 支持格式 1 至 6 和未标版本的旧文件，至少要有一个已知表。逐表检查数组、ID 唯一性、日期及业务字段。仅转换已知时间键。笔记里的 ISO 文本和计划 `date` 保留字符串。
+- `mergeBackup` 预览使用只读事务，确认时在一个读写事务内重新比对十三张业务表，任何一步失败会回滚。测试通过模拟后续表写入失败确认前面题目没有残留。预览后若其他标签页更改数据，最终数量以实际合并结果为准。
+- `mistakes`、`papers`、`bankDrafts`、`bankAttempts` 与 `inbox` 按 ID 匹配。新 ID 插入，已有 ID 比较 `updatedAt`，旧版缺失时回退到记录时间。导入时间严格晚于本地时间才整条替换。保留旧合并语义，不按题干去重、不合并单独字段、不传播删除。
+- 文本试卷仅补充缺失答案，题号、题目引用或答案冲突会中止合并。已有正式试卷时跳过同 ID 的草稿。备份中的作答必须关联对应卷号、题号和题目 ID。
 - 其余表按 ID 只追加，唯一例外是可续写的未完成刷题。同一轮、同计划题量、历史前缀和答案一致时才接收更长的记录。
-- 首页在至少三题且本地当天尚未触发时，延迟约一秒发起全量下载。`lastAutoBackup` 仅代表已触发。清空操作经两次确认，通过统一事务清空全部十一张表，保留 localStorage。删除单题不级联删历史。删除一轮历史不扣减题目累计次数。
+- 首页在至少三题且本地当天尚未触发时，延迟约一秒发起全量下载。`lastAutoBackup` 仅代表已触发。清空操作经两次确认，通过统一事务清空全部十五张表，保留 localStorage。删除单题不级联删历史。删除一轮历史不扣减题目累计次数。
 
 **冲突示例。** 设备甲在 09:00 改了笔记，设备乙在未同步的旧题上于 10:00 点了收藏。将乙的备份导入甲会整条覆盖，甲的笔记可能消失。删除过的题若仍在另一设备的备份内，再导入时也可能作为新 ID 恢复。整轮历史可能已合并，两端的累计次数仍然不相加。
 

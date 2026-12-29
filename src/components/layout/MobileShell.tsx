@@ -17,6 +17,7 @@ interface PageMeta {
 
 const pageConfig: Record<string, PageMeta> = {
   '/': { title: '错题集', showSeal: true, showFAB: false, showSettings: true },
+  '/bank': { title: '文本题库', showFAB: false, showSettings: true, wide: true },
   '/inbox': { title: '收录', showFAB: false, showSettings: true, wide: true },
   '/log': { title: '录入错题', subtitle: '以题溯因，逐项攻克', showFAB: false },
   '/mistakes': { title: '错题本', showFAB: true },

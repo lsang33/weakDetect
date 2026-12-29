@@ -1,3 +1,5 @@
+import { bankPrompt, qwenRows } from './bankQwen'
+
 const DASHSCOPE_URL = 'https://dashscope.aliyuncs.com/api/v1/services/aigc/multimodal-generation/generation'
 
 export interface OcrResult {
@@ -14,67 +16,74 @@ export interface OcrResult {
   explanation?: string
 }
 
-/** 将图片 File 转为 base64（做压缩） */
-function fileToBase64(file: Blob, maxSize: number): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader()
-    reader.onload = () => {
-      const img = new Image()
-      img.onload = () => {
-        let { width, height } = img
-        if (width > maxSize || height > maxSize) {
-          const ratio = Math.min(maxSize / width, maxSize / height)
-          width = Math.round(width * ratio)
-          height = Math.round(height * ratio)
-        }
-        const canvas = document.createElement('canvas')
-        canvas.width = width
-        canvas.height = height
-        try {
-          const ctx = canvas.getContext('2d')!
-          ctx.fillStyle = '#fff'
-          ctx.fillRect(0, 0, width, height)
-          ctx.drawImage(img, 0, 0, width, height)
-          resolve(canvas.toDataURL('image/jpeg', 0.88))
-        } catch { reject(new Error('图片处理失败')) }
-      }
-      img.onerror = () => reject(new Error('图片无法解码，请重新选择'))
-      img.src = reader.result as string
-    }
-    reader.onerror = reject
-    reader.readAsDataURL(file)
-  })
+// Re-encode locally so the upload contains no source filename or EXIF data.
+async function fileToBase64(file: Blob, maxSize: number): Promise<string> {
+  const url=URL.createObjectURL(file)
+  const img=new Image()
+  const canvas=document.createElement('canvas')
+  try {
+    img.src=url
+    await img.decode()
+    const ratio=Math.min(1,maxSize/Math.max(img.naturalWidth,img.naturalHeight))
+    canvas.width=Math.max(1,Math.round(img.naturalWidth*ratio))
+    canvas.height=Math.max(1,Math.round(img.naturalHeight*ratio))
+    const ctx=canvas.getContext('2d')
+    if (!ctx) throw new Error()
+    ctx.fillStyle='#fff'
+    ctx.fillRect(0,0,canvas.width,canvas.height)
+    ctx.drawImage(img,0,0,canvas.width,canvas.height)
+    const image=canvas.toDataURL('image/jpeg',0.9)
+    if (!image.startsWith('data:image/jpeg;base64,')) throw new Error()
+    return image
+  } catch { throw new Error('图片转换失败，请检查原图') }
+  finally {
+    img.removeAttribute('src')
+    URL.revokeObjectURL(url)
+    canvas.width=canvas.height=0
+  }
 }
 
-/** 调用通义千问 VL API（通用内部函数） */
-async function callVL(imageFile: Blob, apiKey: string, prompt: string, page = false): Promise<string> {
-  const base64 = await fileToBase64(imageFile, page ? 2560 : 1440)
-  const imageData = base64.split(',')[1]
+async function callVL(imageFile: Blob, apiKey: string, prompt: string, page = false, signal?:AbortSignal): Promise<string> {
+  if (!apiKey.trim()) throw new Error('请先在设置中填写通义千问 API Key')
+  signal?.throwIfAborted()
+  const image = await fileToBase64(imageFile, page ? 2560 : 1440)
+  signal?.throwIfAborted()
+  const ctrl = new AbortController()
+  const cancel=()=>ctrl.abort()
+  signal?.addEventListener('abort',cancel,{once:true})
+  const timeout=window.setTimeout(cancel,120000)
+  try {
+    const response = await fetch(DASHSCOPE_URL, {
+      method: 'POST', signal:ctrl.signal, redirect:'error',
+      headers: { 'Authorization': 'Bearer '+apiKey.trim(), 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        model: 'qwen-vl-max',
+        input: { messages: [{role:'user',content:[{image},{text:prompt}]}] },
+        parameters: { max_tokens: page ? 8000 : 4000 },
+      }),
+    })
+    if (response.status===401 || response.status===403) throw new Error('千问授权失败，请检查 API Key 和视觉模型权限')
+    if (response.status===429) throw new Error('千问请求受限，请稍后重试')
+    if (!response.ok) throw new Error('千问识别失败（'+response.status+'）')
+    const data=await response.json()
+    const choice=data?.output?.choices?.[0]
+    if (choice?.finish_reason==='length') throw new Error('千问返回内容被截断，请分区域拍摄')
+    const text=choice?.message?.content?.[0]?.text
+    if (typeof text!=='string' || !text.trim()) throw new Error('千问未返回识别结果')
+    return text
+  } catch (error) {
+    signal?.throwIfAborted()
+    if (ctrl.signal.aborted) throw new Error('千问识别超时，请检查网络后重试',{cause:error})
+    if (error instanceof TypeError) throw new Error('无法连接千问，请检查网络',{cause:error})
+    throw error
+  } finally {
+    window.clearTimeout(timeout)
+    signal?.removeEventListener('abort',cancel)
+  }
+}
 
-  const response = await fetch(DASHSCOPE_URL, {
-    method: 'POST',
-    signal: AbortSignal.timeout(120000),
-    headers: { 'Authorization': `Bearer ${apiKey}`, 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      model: 'qwen-vl-max',
-      input: {
-        messages: [{
-          role: 'user',
-          content: [
-            { image: `data:image/jpeg;base64,${imageData}` },
-            { text: prompt },
-          ],
-        }],
-      },
-      parameters: { max_tokens: page ? 8000 : 4000 },
-    }),
-  })
-
-  if (!response.ok) throw new Error(`图片识别失败 (${response.status})`)
-  const data = await response.json()
-  const text = data?.output?.choices?.[0]?.message?.content?.[0]?.text
-  if (!text) throw new Error('识别结果为空')
-  return text
+export async function transcribeBankPage(image:Blob,page:number,key:string,signal:AbortSignal) {
+  return qwenRows(await callVL(image,key,bankPrompt,true,signal),page)
 }
 
 /** 从 JSON 字符串中提取并解析第一个对象/数组 */
@@ -113,7 +122,7 @@ export async function analyzeExamImage(imageFile: File, apiKey: string): Promise
 - module 必须是六个选项之一，不要加其他文字
 - 自动忽略图片中的手写草稿、铅笔/圆珠笔圈画、红蓝笔批注和刷题 App 的标红/标绿选项高亮，只还原干净的原始题干与选项
 - 如果图片包含资料分析统计表格，请务必还原为标准 Markdown 表格格式（用 | 分隔列，并包含 |---|---| 表头分隔线），确保数字与单位准确无误
-- 如果图片中有打钩、标绿、或"答案：C"等正确答案标识，填入 correctAnswer（单个字母或数值）
+- correctAnswer 仅抄录明确印刷的正确答案或标准答案。不能依据手写批注、勾选、标绿或推理填写，未标明留空
 - knowledgePoint 要具体到题型特征，不要笼统
 - 保持题目原文完整，包括选项内容`
 
@@ -183,11 +192,11 @@ function formatQuestionStem(stem: string): string {
 }
 
 /** 只读取原卷明确列出的题号和客观题答案。 */
-export async function readAnswerSheet(image: Blob, key: string, personal = false) {
+export async function readAnswerSheet(image: Blob, key: string, personal = false, signal?: AbortSignal) {
   const task = personal ? '请只读取我在答题卡上明确填涂或标明的个人作答。忽略参考答案、未填和有涂改歧义的格子。'
     : '这是试卷答案页。请逐条抄录明确可见的题号和客观题标准答案。忽略个人作答。'
   const text = await callVL(image, key, task +
-    '不要解题、猜测或补号。不清楚就略过。只返回 JSON 数组，例如 [{"number":1,"answer":"B"},{"number":2,"answer":"对"}]。', true)
+    '不要解题、猜测或补号。不清楚就略过。只返回 JSON 数组，例如 [{"number":1,"answer":"B"},{"number":2,"answer":"对"}]。', true,signal)
   const pairs = extractJsonArray<{ number: number; answer: string }>(text)
   const answers = new Map<number, string>()
   for (const pair of pairs) {

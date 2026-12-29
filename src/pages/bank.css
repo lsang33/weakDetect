@@ -1,0 +1,145 @@
+.bk {
+  font-size: 14px;
+  line-height: 1.65;
+  overflow-wrap: anywhere;
+  padding-bottom: 20px;
+}
+.bk fieldset { min-width: 0 }
+.bk button { transition: opacity .14s }
+.bk button:disabled { opacity: .45 }
+.bk button:active { opacity: .65 }
+.bk svg { flex-shrink: 0 }
+.bk-row, .bk-link, .bk-line, .bk-search, .bk-action {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+}
+.bk .bk-link { font-size:13px; font-weight:600; min-height:40px }
+.bk-link:not(.text-vermilion) { color:var(--pine) }
+.bk-title { font: bold 20px/1.5 "Songti SC",serif; margin:24px 0 10px }
+.bk-title small { font: 500 13px system-ui; color:var(--ink-muted) }
+.bk-hint { font-size:12px; color:var(--ink-muted) }
+.bk-search {
+  padding:12px 14px;
+  border-radius:10px;
+  width:100%;
+  background:var(--paper-card);
+  border:1px solid var(--rule);
+  color:var(--ink-muted);
+  margin:4px 0 16px;
+}
+.bk-search strong { color:var(--pine); font-weight:600 }
+.bk-intro {
+  border-radius:15px;
+  color:#fffef7;
+  padding:20px 16px 16px;
+  background:#174c40;
+  box-shadow:0 4px 12px #102c2512;
+}
+.bk-intro h2 { font: bold 23px/1.5 "Songti SC",serif; letter-spacing:.025em }
+.bk-intro p { color:#d8e8dc; margin-top:3px; font-size:12px }
+.bk-actions {
+  display:grid;
+  grid-template-columns:repeat(4,1fr);
+  gap:4px;
+  margin:18px -6px;
+}
+.bk-actions button { display:grid; justify-items:center; gap:7px; font-size:12px; font-weight:600; white-space:nowrap }
+.bk-actions svg { width:44px; height:44px; padding:10px; border-radius:13px; background:#f7f5f0; color:#174c40; stroke-width:1.7 }
+.bk-line { width:100%; text-align:left; padding:14px 0; border-bottom:1px solid var(--rule) }
+.bk-line svg { color:var(--pine) }
+.bk-line span { flex:1; min-width:0 }
+.bk-line em { color:var(--ink-muted); font-size:12px; font-style:normal }
+.bk-legacy { margin:28px 0 0; padding-top:16px; border-top:1px solid var(--rule); color:var(--ink-muted); font-size:13px }
+.bk summary { cursor:pointer }
+.bk-note,.bk-material { background:#e5efe7; padding:12px; color:#1b5848; border-radius:8px; margin:12px 0; white-space:pre-wrap }
+.bk-material { background:var(--paper-deep); color:var(--ink) }
+.bk input:not([type=file]), .bk select, .bk textarea {
+  width:100%;
+  min-width:0;
+  border:1px solid #d8d4c8;
+  border-radius:8px;
+  background:#fffefa;
+  padding:9px;
+  font-size:16px;
+  line-height:1.5;
+  color:var(--ink);
+  display:block;
+}
+.bk label { font-size:12px; color:var(--ink-muted); display:block }
+.bk label :is(input,select,textarea) { margin-top:4px }
+.bk :focus-visible { outline:2px solid var(--pine); outline-offset:1px }
+.bk-panel { display:grid;grid-template-columns:minmax(0,1fr);gap:12px;background:var(--paper-card);padding:14px;border:1px solid var(--rule);border-radius:12px }
+.bk-panel summary { font-weight:600; color:var(--pine); padding:7px 0 }
+.bk-action,.bk-tab { flex-shrink:0; padding:10px 14px; border:1px solid var(--rule); background:var(--paper-card); border-radius:9px; font-weight:600; justify-content:center }
+.bk-tab { padding:8px 12px; font-size:13px }
+.bk-tab[aria-pressed=true] { border-color:var(--pine); color:var(--pine); background:#e8f2ec }
+.bk-action.main { background:var(--pine); color:white; border-color:var(--pine) }
+.bk-entry { padding:16px 0; border-bottom:1px solid var(--rule); scroll-margin-top:60px }
+.bk-preview { display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:2; overflow:hidden; margin:5px 0 }
+.bk-entry > summary { list-style:none }
+.bk-entry > summary::-webkit-details-marker { display:none }
+.bk-entry > summary:before { content:'展开'; float:right; font-size:12px; color:var(--pine); padding-left:6px }
+.bk-entry[open] > summary:before { content:'收起' }
+.bk-entry[open] > summary { margin-bottom:12px }
+.bk-save { position:sticky; bottom:calc(56px + env(safe-area-inset-bottom,0px)); background:var(--paper); padding:12px 0; border-top:1px solid var(--rule); z-index:2; font-size:13px }
+.bk-modes { display:flex; gap:4px; padding:4px; margin:14px 0 7px; border-radius:10px; background:#0e382e }
+.bk-modes button { flex:1; padding:8px 3px; border-radius:7px; color:#c6dfd5; font-weight:600; font-size:13px }
+.bk-modes button[aria-pressed=true] { color:#154839; background:#fffef7 }
+.bk-key { display:flex; align-items:center; justify-content:space-between }
+.bk-key button { font-size:13px; color:#fff; text-decoration:underline; text-underline-offset:4px; padding:4px }
+.bk-cloud { color:var(--ink); background:var(--paper-card); border:1px solid var(--rule); border-radius:14px; padding:20px; width:min(90vw,390px); margin:auto; overflow-wrap:anywhere }
+.bk-cloud::backdrop { background:#14231fc2 }
+.bk-cloud .bk-title { margin-top:0 }
+
+.bk .bk-scan,.bk-counts,.bk-camera .bk-row button,.bk .bk-files label {
+  display:flex; align-items:center; gap:7px
+}
+.bk .bk-scan {
+  width:100%; padding:12px; margin-bottom:12px; color:#fffef7; background:#245e50;
+  border:1px solid #ffffff35; border-radius:10px; font-weight:600
+}
+.bk-scan span { margin-left:auto; color:#deeee5; font-size:12px; font-weight:400 }
+.bk .bk-register > summary { font-size:16px; list-style:none }
+.bk-register > summary::-webkit-details-marker { display:none }
+.bk-register[open] > summary svg { transform:rotate(180deg) }
+.bk-panel.bk-register, .bk-panel.bk-history { display:block }
+.bk-counts { flex-wrap:wrap; color:var(--pine); font-size:12px; padding:9px 0; border-bottom:1px solid var(--rule); gap:16px }
+.bk-files { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:6px }
+.bk .bk-files label { cursor:pointer; padding:9px 3px; color:var(--pine); font-size:12px }
+.bk-files label:focus-within { outline:2px solid var(--pine) }
+.bk-files p { grid-column:1/-1 }
+.bk-overview { border-top:1px solid var(--rule); max-height:40vh; overflow:auto }
+.bk-overview > div { border-bottom:1px solid var(--rule); padding:8px 0 }
+.bk-overview .bk-preview { font-size:13px; color:var(--ink-muted) }
+.bk-history .bk-entry { padding:8px 0; font-size:13px }
+.bk-history .bk-entry > summary { padding:5px 0 }
+.bk-pick { display:grid; place-items:center; flex:none; width:32px; height:40px; color:white; position:relative }
+.bk-pick:before,.bk-pick svg { grid-area:1/1 }
+.bk-pick:before { content:""; width:22px; height:22px; border-radius:6px; border:1px solid var(--rule) }
+.bk-pick[aria-pressed=true]:before { border-color:var(--pine); background:var(--pine) }
+.bk-camera { color:#fffef7; padding:16px; background:#122e28; width:min(96vw,600px); max-height:95dvh; border:0; border-radius:15px; margin:auto; overflow:auto }
+.bk-camera[open] { display:grid; gap:10px }
+.bk-camera::backdrop { background:#091510dc }
+.bk-camera video { width:100%; height:clamp(150px,49dvh,620px); background:#091510; object-fit:contain; border-radius:9px }
+.bk-camera > * { min-width:0 }
+.bk-camera .bk-row:last-child button { border:1px solid #ffffff40; border-radius:8px; padding:10px 8px; justify-content:center; gap:4px; font-size:13px }
+.bk-camera .bk-row:last-child button:last-child { background:#f6f2e7; color:#153d33; font-weight:600 }
+.bk-strip { display:flex; overflow-x:auto; gap:8px }
+.bk-strip button { flex:none; position:relative; min-width:52px }
+.bk-strip img { height:68px; width:100%; object-fit:contain }
+.bk-strip span { display:flex; justify-content:space-between; align-items:center; font-size:11px; gap:3px; padding-top:3px }
+
+
+.bk-entry-save { position:sticky; bottom:calc(56px + env(safe-area-inset-bottom,0px)); padding:8px 0; background:var(--paper-card); z-index:1 }
+.bk-grid { margin:14px 0; padding:10px 0; border-bottom:1px solid var(--rule) }
+.bk-grid h4 { margin:12px 0 7px; font-size:13px; font-weight:600 }
+.bk-tiles { display:grid; gap:6px; grid-template-columns:repeat(auto-fill,minmax(40px,1fr)) }
+.bk-tiles button {
+  border:1px solid var(--rule); border-radius:9px; min-height:42px; font-size:15px;
+  font-variant-numeric:tabular-nums; background:var(--paper); position:relative
+}
+.bk-tiles button[data-unsure=true] { background:#fbefd6; color:#85571b; border-color:#cb9d53 }
+.bk-tiles button[data-wrong=true] { background:#a4412c; color:#fff; border-color:#a4412c }
+.bk-tiles sup { position:absolute; top:10px; right:4px; font-weight:bold; font-size:12px }
+.bk-tiles button[aria-pressed=true] { font-weight:bold; box-shadow:inset 0 0 0 2px var(--paper-card) }
